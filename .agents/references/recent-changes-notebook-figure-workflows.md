@@ -1,5 +1,36 @@
 # Recent Changes - Notebook Figure Workflows
 
+### 2026-11-13 - Add non-outlier occupancy comparison heatmaps
+
+- Slice goal: Compare the existing QTL QC outlier occupancy grid with high- and low-score non-outlier samples.
+- What changed: Generalized the final occupancy collector/plotter and appended seven-column grids for the 30 highest- and 30 lowest-scoring samples with `qc_outlier_flag == False`. Both comparison figures reuse the outlier grid's occupancy color ceiling and retain unavailable-map placeholders.
+- Rerun implications: Rerun the notebook through Section 12 to load trajectories and create the two new PNG/PDF figures. Existing trajectory caches remain reusable; no QC schema or canonical output changes are required.
+- Validation performed: Parsed and compiled the notebook, smoke-tested deterministic 30-row selection and score ordering with synthetic QC data, rendered synthetic occupancy grids with unavailable maps, confirmed reuse of the outlier `vmax`, and ran `git diff --check`. Real NAS execution was not performed.
+
+### 2026-11-12 - Add final-30-minute QTL tracking-integrity review
+
+- What changed: `QTLRecordingQC.ipynb` now retrieves each AVI's stored frame count and nominal FPS alongside duration, marks recordings below 3 h 5 min, and calculates the existing missing-position, outside-dish, and implausible-jump tracking metrics in six independent five-minute windows before every video end. `functions/technical_trajectory_qc.py` reads the contiguous tail once, caches the per-window result independently as `technical_tail_qc_*.npz`, summarizes experiment-bin metrics and first-ten-versus-last-ten-minute change, and renders the tail review plot. The review remains advisory and does not remove fish or recordings.
+- Rerun implications: Rerun `QTLRecordingQC.ipynb` from Settings through the new tail section to populate the new tail cache and CSV/figure outputs. Existing fixed-window `technical_qc_*.npz` caches remain reusable.
+- Validation performed: Added synthetic window, short-read, cache, aggregation, deterioration, and plotting coverage; all 10 `test_technical_trajectory_qc` tests passed. Parsed and compiled all nine notebook code cells. The notebook's metadata probe returned duration, 30 FPS, and stored frame counts for all three local affected AVI examples. No NAS inputs, caches, CSVs, or figures were written.
+
+### 2026-11-11 - Add total fish count to QTL QC summary
+
+- What changed: Added `Total number of fish` as the first data column in the final per-line QTL QC table, counting one experiment-fish row per fish per experiment. The summary compares row counts with distinct `QTLID` counts and warns with a report of IDs and experiment labels when they differ.
+- Rerun implications: Rerun the final summary cell to refresh the table. Upstream QC calculations and exports do not need recomputation.
+- Validation performed: Parsed the notebook JSON, compiled the final cell, and ran synthetic matching and duplicate-ID cases. Matching counts produced no warning; duplicate IDs across experiments produced one warning and listed both experiment labels. Confirmed the total column is first and `All lines` equals the row count.
+
+### 2026-11-11 - Add QTL recording video-duration plot
+
+- What changed: `QTLRecordingQC.ipynb` now resolves the explicit or single default AVI for every selected experiment, reads each container duration with a side-effect-free `ffprobe` call, and plots chronological horizontal bars annotated in hours and minutes. The experiment-label merge retains the validated `_experiment_date` instead of colliding with the processing table's raw `date` column. The figure writes `qtl_recording_video_duration_by_experiment` PNG/PDF outputs when saving is enabled and does not create video metadata caches.
+- Rerun implications: Rerun the notebook through the new video-duration section to display and save the figure. Summary, trajectory, and technical-QC caches do not need recomputation.
+- Validation performed: Parsed the notebook JSON, confirmed unique cell IDs and cell placement, and compiled all seven code cells with the `jlsocial` interpreter. A synthetic processing/label merge retained `date` and `_experiment_date` without creating suffixed date columns; mocked probing and hours/minutes formatting passed. The user rerun reached record assembly for all 33 videos, confirming `ffprobe` access after a kernel restart; final real-data rendering remains pending. `git diff --check` passed.
+
+### 2026-11-11 - Add stationary-time proportion to QTL QC
+
+- What changed: `QTLQualityControl.ipynb` now computes `stationary_time_proportion` from adjacent one-second sampled positions within each selected segment. Both positions must be finite and in the expected dish; net speed below 1 mm/s counts as stationary. Valid intervals form the denominator, and no valid intervals give a missing metric. Both low and high proportions use the existing two-sided zMAD screening. The new metric joins QC tables, exports, plots, SI correlations, and overlays; the trajectory cache schema and filenames are unchanged.
+- Rerun implications: Rerun the QTL QC notebook from Settings through the end to refresh CSV and figure outputs. Matching trajectory caches remain reusable; no NAS outputs were written during this change.
+- Validation performed: Parsed notebook JSON, confirmed unique cell IDs and seven metric registrations, checked downstream plot/export source wiring, and passed `git diff --check`. Synthetic trajectory and two-tail flag assertions were added to notebook cells for the next run. Python execution and NAS rerun were unavailable in this environment.
+
 ### 2026-11-10 - Add unflagged fish to QTL QC summary
 
 - What changed: Added a `Unique unflagged fish` column to the final per-line QTL QC table. It counts experiment-animal samples with neither a QC outlier nor missing animal size, complementing the existing flagged count.
@@ -882,3 +913,11 @@ Append meaningful completed changes here.
 - What changed: corrected the current QTL metadata configuration of `LoomAnalysisCR.ipynb`, documented the shoaling-QTL date cutoff and matched-fish `DeltaSI`, replaced the stale pass-only PDF entry with current delta figure names, expanded QC/dish-use defaults, and separated workflow prerequisites and cache controls in `USER_GUIDE.md`.
 - Validation performed: checked ten documented settings/output names against notebook code, verified both loom workbook configurations, confirmed removal of the stale output name, checked all local Markdown links, and reviewed the documentation diff for whitespace errors.
 - Rerun implications: documentation only; no analysis code, notebooks, generated outputs, or external data were changed. No analysis rerun is required.
+
+### 2026-11-12 - Detailed QTL QC outlier review
+
+- Slice goal: Add an ordered close-review section for fish already identified by the standard QTL QC outlier flag.
+- Passes completed: Centralized the six-metric absolute-zMAD outlier score on the in-memory QC table and added animal-size, zMAD-profile, and sampled-frame occupancy figures in one shared ascending-score order.
+- What changed: Section 11 reloads each outlier-containing experiment once, plots seven-column occupancy grids with a shared pooled 99th-percentile count scale, labels QTLID/score/compact QC flags, and retains placeholder panels for unavailable maps. The established metrics CSV schema and all flagging semantics remain unchanged; three new PNG/PDF figure stems are available through the existing save helper.
+- Rerun implications: Rerun the notebook through Section 11 to refresh the three outlier-review figures. Existing matching trajectory caches can be reused; no canonical pipeline output needs regeneration.
+- Validation performed: Parsed the notebook, confirmed 30 unique cell IDs, compiled all 17 code cells, smoke-rendered all three figures with ordered synthetic outliers including missing values, overlapping/fixed-cutoff flags, unavailable occupancy, and unused grid panels, verified one trajectory load per synthetic experiment and metric colors/order, and passed all six `tests.test_dish_use` tests with `unittest`. Real-data execution was not available because the UNC inputs and outputs were inaccessible in the sandbox.

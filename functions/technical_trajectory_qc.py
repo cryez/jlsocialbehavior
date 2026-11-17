@@ -14,6 +14,7 @@ import seaborn as sns
 
 
 TECHNICAL_QC_CACHE_SCHEMA = "technical-trajectory-qc-v1"
+TAIL_TECHNICAL_QC_CACHE_SCHEMA = "technical-trajectory-tail-qc-v1"
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,14 @@ class TechnicalTrajectoryResult:
     missing_position_fraction: np.ndarray
     outside_dish_fraction: np.ndarray
     implausible_jump_fraction: np.ndarray
+
+
+@dataclass(frozen=True)
+class WindowedTechnicalTrajectoryResult:
+    """Technical results for ordered, non-overlapping frame windows."""
+
+    windows: tuple
+    results: tuple
 
 
 class TechnicalTrajectoryAccumulator:
@@ -147,6 +156,145 @@ def _normalize_segments(segments):
     if not normalized or any(start < 0 or stop <= start for start, stop in normalized):
         raise ValueError("segments must contain positive start-inclusive/stop-exclusive ranges.")
     return normalized
+
+
+def _normalize_disjoint_windows(windows):
+    """Validate ordered, non-overlapping start-inclusive/stop-exclusive windows."""
+    normalized = _normalize_segments(windows)
+    if any(
+        following_start < previous_stop
+        for (_, previous_stop), (following_start, _) in zip(
+            normalized,
+            normalized[1:],
+        )
+    ):
+        raise ValueError("windows must be ordered and non-overlapping.")
+    return normalized
+
+
+def tail_frame_windows(video_frame_count, fps, tail_duration_min, bin_duration_min):
+    """Return equal frame windows spanning the final requested video duration."""
+    video_frame_count = int(video_frame_count)
+    fps = float(fps)
+    tail_duration_min = float(tail_duration_min)
+    bin_duration_min = float(bin_duration_min)
+    if video_frame_count < 1:
+        raise ValueError("video_frame_count must be positive.")
+    if not np.isfinite(fps) or fps <= 0:
+        raise ValueError("fps must be positive and finite.")
+    if not np.isfinite(tail_duration_min) or tail_duration_min <= 0:
+        raise ValueError("tail_duration_min must be positive and finite.")
+    if not np.isfinite(bin_duration_min) or bin_duration_min <= 0:
+        raise ValueError("bin_duration_min must be positive and finite.")
+
+    tail_frames_float = tail_duration_min * 60 * fps
+    bin_frames_float = bin_duration_min * 60 * fps
+    tail_frames = int(round(tail_frames_float))
+    bin_frames = int(round(bin_frames_float))
+    if not np.isclose(tail_frames_float, tail_frames) or not np.isclose(
+        bin_frames_float,
+        bin_frames,
+    ):
+        raise ValueError("Tail and bin durations must resolve to whole frames.")
+    if tail_frames % bin_frames:
+        raise ValueError("tail_duration_min must be divisible by bin_duration_min.")
+    if video_frame_count < tail_frames:
+        raise ValueError(
+            f"Video has {video_frame_count} frames, fewer than the requested "
+            f"{tail_frames}-frame tail window."
+        )
+
+    tail_start = video_frame_count - tail_frames
+    return tuple(
+        (start, start + bin_frames)
+        for start in range(tail_start, video_frame_count, bin_frames)
+    )
+
+
+def _add_windowed_chunk(accumulators, windows, chunk_start, raw_xy_px):
+    """Send overlapping parts of a raw trajectory chunk to their window accumulator."""
+    chunk_stop = chunk_start + raw_xy_px.shape[0]
+    for accumulator, (window_start, window_stop) in zip(accumulators, windows):
+        overlap_start = max(chunk_start, window_start)
+        overlap_stop = min(chunk_stop, window_stop)
+        if overlap_stop <= overlap_start:
+            continue
+        relative_start = overlap_start - chunk_start
+        relative_stop = overlap_stop - chunk_start
+        accumulator.add_chunk(raw_xy_px[relative_start:relative_stop])
+
+
+def analyze_trajectory_file_windows(
+    trajectory_path,
+    windows,
+    n_fish,
+    centres_px,
+    px_per_mm,
+    dish_radius_mm,
+    max_jump_mm_per_frame,
+    chunk_frames=50_000,
+):
+    """Calculate technical metrics for ordered windows in one contiguous file read."""
+    trajectory_path = Path(trajectory_path)
+    windows = _normalize_disjoint_windows(windows)
+    chunk_frames = int(chunk_frames)
+    if chunk_frames < 1:
+        raise ValueError("chunk_frames must be positive.")
+
+    accumulators = [
+        TechnicalTrajectoryAccumulator(
+            n_fish=n_fish,
+            centres_px=centres_px,
+            px_per_mm=px_per_mm,
+            dish_radius_mm=dish_radius_mm,
+            max_jump_mm_per_frame=max_jump_mm_per_frame,
+            requested_frames=stop - start,
+        )
+        for start, stop in windows
+    ]
+    for accumulator in accumulators:
+        accumulator.start_segment()
+
+    read_start = windows[0][0]
+    read_stop = windows[-1][1]
+    if trajectory_path.suffix.casefold() == ".npy":
+        raw_array = np.load(trajectory_path, mmap_mode="r")
+        if raw_array.ndim != 3 or raw_array.shape[1] < n_fish or raw_array.shape[2] < 2:
+            raise ValueError("Trajectory array does not contain the requested fish x/y data.")
+        available_stop = min(read_stop, raw_array.shape[0])
+        for chunk_start in range(read_start, available_stop, chunk_frames):
+            chunk_stop = min(chunk_start + chunk_frames, available_stop)
+            values = np.asarray(raw_array[chunk_start:chunk_stop, :n_fish, :2], dtype=float)
+            _add_windowed_chunk(accumulators, windows, chunk_start, values)
+    else:
+        with trajectory_path.open("r", encoding="utf-8") as handle:
+            first_value = handle.readline().lstrip()
+        if first_value.startswith("("):
+            raise ValueError("Old Bonsai tuple format is not supported by the technical QC reader.")
+        header_rows = 1 if first_value.startswith("X") else 0
+        xy_columns = [column for fish in range(n_fish) for column in (fish * 3, fish * 3 + 1)]
+        try:
+            reader = pd.read_csv(
+                trajectory_path,
+                header=None,
+                sep=r"\s+",
+                usecols=xy_columns,
+                skiprows=read_start + header_rows,
+                nrows=read_stop - read_start,
+                chunksize=chunk_frames,
+            )
+            chunk_start = read_start
+            for chunk in reader:
+                values = chunk.to_numpy(dtype=float).reshape(len(chunk), n_fish, 2)
+                _add_windowed_chunk(accumulators, windows, chunk_start, values)
+                chunk_start += len(chunk)
+        except pd.errors.EmptyDataError:
+            pass
+
+    return WindowedTechnicalTrajectoryResult(
+        windows=windows,
+        results=tuple(accumulator.result() for accumulator in accumulators),
+    )
 
 
 def analyze_trajectory_file(
@@ -317,6 +465,530 @@ def analyze_trajectory_file_cached(
             meta_json=np.asarray(json.dumps(cache_key, sort_keys=True, default=str)),
         )
     return result, cache_path, False
+
+
+def tail_technical_cache_path(
+    cache_dir,
+    trajectory_path,
+    windows,
+    n_fish,
+    fps,
+    centres_px,
+    px_per_mm,
+    dish_radius_mm,
+    max_jump_mm_per_frame,
+):
+    """Return the independent cache path and complete key for tail-window QC."""
+    trajectory_path = Path(trajectory_path)
+    try:
+        raw_mtime = trajectory_path.stat().st_mtime
+    except OSError:
+        raw_mtime = None
+    cache_key = {
+        "schema": TAIL_TECHNICAL_QC_CACHE_SCHEMA,
+        "trajectory_path": str(trajectory_path),
+        "raw_mtime": raw_mtime,
+        "windows": [list(window) for window in _normalize_disjoint_windows(windows)],
+        "n_fish": int(n_fish),
+        "fps": float(fps),
+        "centres_px": np.asarray(centres_px, dtype=float).tolist(),
+        "px_per_mm": float(px_per_mm),
+        "dish_radius_mm": float(dish_radius_mm),
+        "max_jump_mm_per_frame": float(max_jump_mm_per_frame),
+    }
+    digest = hashlib.sha1(
+        json.dumps(cache_key, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()[:12]
+    return Path(cache_dir) / f"technical_tail_qc_{digest}.npz", cache_key
+
+
+def _windowed_result_from_cache(cached):
+    windows = tuple(tuple(map(int, window)) for window in cached["windows"])
+    results = []
+    for index in range(len(windows)):
+        results.append(
+            TechnicalTrajectoryResult(
+                requested_frames=int(cached["requested_frames"][index]),
+                observed_frames=int(cached["observed_frames"][index]),
+                missing_position_count=cached["missing_position_count"][index].astype(np.int64),
+                outside_dish_count=cached["outside_dish_count"][index].astype(np.int64),
+                implausible_jump_count=cached["implausible_jump_count"][index].astype(np.int64),
+                missing_position_fraction=cached["missing_position_fraction"][index].astype(float),
+                outside_dish_fraction=cached["outside_dish_fraction"][index].astype(float),
+                implausible_jump_fraction=cached["implausible_jump_fraction"][index].astype(float),
+            )
+        )
+    return WindowedTechnicalTrajectoryResult(windows=windows, results=tuple(results))
+
+
+def analyze_trajectory_file_windows_cached(
+    cache_dir,
+    use_cache,
+    trajectory_path,
+    windows,
+    n_fish,
+    fps,
+    centres_px,
+    px_per_mm,
+    dish_radius_mm,
+    max_jump_mm_per_frame,
+    chunk_frames=50_000,
+):
+    """Load or calculate independent tail-window metrics for one trajectory file."""
+    cache_path, cache_key = tail_technical_cache_path(
+        cache_dir=cache_dir,
+        trajectory_path=trajectory_path,
+        windows=windows,
+        n_fish=n_fish,
+        fps=fps,
+        centres_px=centres_px,
+        px_per_mm=px_per_mm,
+        dish_radius_mm=dish_radius_mm,
+        max_jump_mm_per_frame=max_jump_mm_per_frame,
+    )
+    if use_cache and cache_path.exists():
+        with np.load(cache_path, allow_pickle=False) as cached:
+            return _windowed_result_from_cache(cached), cache_path, True
+
+    result = analyze_trajectory_file_windows(
+        trajectory_path=trajectory_path,
+        windows=windows,
+        n_fish=n_fish,
+        centres_px=centres_px,
+        px_per_mm=px_per_mm,
+        dish_radius_mm=dish_radius_mm,
+        max_jump_mm_per_frame=max_jump_mm_per_frame,
+        chunk_frames=chunk_frames,
+    )
+    if use_cache:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(
+            cache_path,
+            windows=np.asarray(result.windows, dtype=np.int64),
+            requested_frames=np.asarray(
+                [window_result.requested_frames for window_result in result.results]
+            ),
+            observed_frames=np.asarray(
+                [window_result.observed_frames for window_result in result.results]
+            ),
+            missing_position_count=np.stack(
+                [window_result.missing_position_count for window_result in result.results]
+            ),
+            outside_dish_count=np.stack(
+                [window_result.outside_dish_count for window_result in result.results]
+            ),
+            implausible_jump_count=np.stack(
+                [window_result.implausible_jump_count for window_result in result.results]
+            ),
+            missing_position_fraction=np.stack(
+                [window_result.missing_position_fraction for window_result in result.results]
+            ),
+            outside_dish_fraction=np.stack(
+                [window_result.outside_dish_fraction for window_result in result.results]
+            ),
+            implausible_jump_fraction=np.stack(
+                [window_result.implausible_jump_fraction for window_result in result.results]
+            ),
+            meta_json=np.asarray(json.dumps(cache_key, sort_keys=True, default=str)),
+        )
+    return result, cache_path, False
+
+
+def collect_qtl_tail_technical_qc(
+    summary_sample_table,
+    video_table,
+    experiments,
+    animal_numbers_for_experiment,
+    resolve_trajectory_scale,
+    expected_n_fish,
+    fps,
+    tail_duration_min,
+    bin_duration_min,
+    cache_dir,
+    use_cache,
+    max_jump_mm_per_frame,
+):
+    """Collect per-fish technical metrics in equal windows before every video end."""
+    required_video_columns = {
+        "experiment_key",
+        "experiment",
+        "experiment_label",
+        "date",
+        "duration_seconds",
+        "video_frame_count",
+        "short_recording",
+    }
+    missing_video_columns = required_video_columns - set(video_table.columns)
+    if missing_video_columns:
+        raise ValueError(
+            "video_table is missing columns: " + ", ".join(sorted(missing_video_columns))
+        )
+    if video_table["experiment_key"].duplicated().any():
+        raise ValueError("video_table must contain one row per experiment_key.")
+
+    video_by_key = video_table.set_index("experiment_key", drop=False)
+    results = []
+    for _, experiment_row in experiments.iterrows():
+        experiment_key = experiment_row["experiment_key"]
+        expected_samples = summary_sample_table.loc[
+            summary_sample_table["experiment_key"].eq(experiment_key),
+            ["anNr", "QTLID"],
+        ]
+        if expected_samples.empty:
+            continue
+        if experiment_key not in video_by_key.index:
+            raise ValueError(f"No video metadata is available for experiment {experiment_key}.")
+
+        video_row = video_by_key.loc[experiment_key]
+        windows = tail_frame_windows(
+            video_frame_count=video_row["video_frame_count"],
+            fps=fps,
+            tail_duration_min=tail_duration_min,
+            bin_duration_min=bin_duration_min,
+        )
+        bin_records = []
+        for bin_index, (start, stop) in enumerate(windows):
+            bin_records.append(
+                {
+                    "tail_bin_index": bin_index,
+                    "tail_start_frame": start,
+                    "tail_stop_frame": stop,
+                    "minutes_before_end_start": (start - int(video_row["video_frame_count"]))
+                    / (float(fps) * 60),
+                    "minutes_before_end_stop": (stop - int(video_row["video_frame_count"]))
+                    / (float(fps) * 60),
+                }
+            )
+
+        try:
+            animal_numbers = animal_numbers_for_experiment(experiment_row)
+            n_fish = len(animal_numbers)
+            if n_fish != expected_n_fish:
+                raise ValueError(f"Expected {expected_n_fish} animal IDs, found {n_fish}.")
+            centres_px, px_per_mm, dish_radius_mm, _ = resolve_trajectory_scale(
+                experiment_row,
+                n_fish,
+            )
+            windowed_result, cache_path, cache_hit = analyze_trajectory_file_windows_cached(
+                cache_dir=cache_dir,
+                use_cache=use_cache,
+                trajectory_path=str(experiment_row["txtPath"]),
+                windows=windows,
+                n_fish=n_fish,
+                fps=fps,
+                centres_px=centres_px,
+                px_per_mm=px_per_mm,
+                dish_radius_mm=dish_radius_mm,
+                max_jump_mm_per_frame=max_jump_mm_per_frame,
+            )
+            for bin_record, window_result in zip(bin_records, windowed_result.results):
+                if window_result.observed_frames < window_result.requested_frames:
+                    warnings.warn(
+                        f'{experiment_row.get("folder", experiment_key)} tail bin '
+                        f'{bin_record["tail_bin_index"]} supplied '
+                        f"{window_result.observed_frames} of "
+                        f"{window_result.requested_frames} requested frames."
+                    )
+                metrics = pd.DataFrame(
+                    {
+                        "anNr": np.asarray(animal_numbers, dtype=int),
+                        "tail_requested_frames": window_result.requested_frames,
+                        "tail_observed_frames": window_result.observed_frames,
+                        "tail_observed_frame_fraction": (
+                            window_result.observed_frames / window_result.requested_frames
+                        ),
+                        "missing_position_count": window_result.missing_position_count,
+                        "outside_dish_count": window_result.outside_dish_count,
+                        "implausible_jump_count": window_result.implausible_jump_count,
+                        "missing_position_fraction": window_result.missing_position_fraction,
+                        "outside_dish_fraction": window_result.outside_dish_fraction,
+                        "implausible_jump_fraction": window_result.implausible_jump_fraction,
+                        "technical_tail_cache_hit": cache_hit,
+                        "technical_tail_cache_path": str(cache_path),
+                        "technical_tail_qc_error": "",
+                    }
+                )
+                metrics = metrics.merge(
+                    expected_samples,
+                    on="anNr",
+                    how="inner",
+                    validate="one_to_one",
+                )
+                metrics["experiment_key"] = experiment_key
+                for key, value in bin_record.items():
+                    metrics[key] = value
+                results.append(metrics)
+        except Exception as exc:
+            message = str(exc)
+            warnings.warn(
+                "Tail technical trajectory QC could not be calculated for "
+                f'{experiment_row.get("folder", experiment_key)}: {message}'
+            )
+            for bin_record in bin_records:
+                failed = expected_samples[["anNr", "QTLID"]].copy()
+                failed["experiment_key"] = experiment_key
+                for key, value in bin_record.items():
+                    failed[key] = value
+                for column in (
+                    "tail_requested_frames",
+                    "tail_observed_frames",
+                    "tail_observed_frame_fraction",
+                    "missing_position_count",
+                    "outside_dish_count",
+                    "implausible_jump_count",
+                    "missing_position_fraction",
+                    "outside_dish_fraction",
+                    "implausible_jump_fraction",
+                ):
+                    failed[column] = np.nan
+                failed["technical_tail_cache_hit"] = False
+                failed["technical_tail_cache_path"] = ""
+                failed["technical_tail_qc_error"] = message
+                results.append(failed)
+
+    if not results:
+        raise ValueError("No experiment-fish rows were available for tail technical QC.")
+    tail_results = pd.concat(results, ignore_index=True).merge(
+        video_table[
+            [
+                "experiment_key",
+                "experiment",
+                "experiment_label",
+                "date",
+                "duration_seconds",
+                "video_frame_count",
+                "short_recording",
+            ]
+        ],
+        on="experiment_key",
+        how="left",
+        validate="many_to_one",
+    )
+    if tail_results.duplicated(["experiment_key", "QTLID", "tail_bin_index"]).any():
+        raise AssertionError("Tail technical QC has duplicate experiment-fish-bin rows.")
+    return tail_results
+
+
+def summarize_qtl_tail_technical_qc(tail_results, metric_definitions, threshold):
+    """Summarize tail-window technical fractions by experiment and bin."""
+    threshold = float(threshold)
+    if not np.isfinite(threshold) or not 0 <= threshold <= 1:
+        raise ValueError("threshold must be finite and from 0 to 1.")
+    metric_definitions = dict(metric_definitions)
+    metric_columns = [definition["column"] for definition in metric_definitions.values()]
+    required_columns = {
+        "experiment_key",
+        "experiment",
+        "experiment_label",
+        "date",
+        "duration_seconds",
+        "video_frame_count",
+        "short_recording",
+        "tail_bin_index",
+        "tail_start_frame",
+        "tail_stop_frame",
+        "minutes_before_end_start",
+        "minutes_before_end_stop",
+        "tail_requested_frames",
+        "tail_observed_frames",
+        "tail_observed_frame_fraction",
+        "technical_tail_qc_error",
+        *metric_columns,
+    }
+    missing_columns = required_columns - set(tail_results.columns)
+    if missing_columns:
+        raise ValueError(
+            "tail_results is missing columns: " + ", ".join(sorted(missing_columns))
+        )
+
+    group_columns = [
+        "experiment_key",
+        "experiment",
+        "experiment_label",
+        "date",
+        "duration_seconds",
+        "video_frame_count",
+        "short_recording",
+        "tail_bin_index",
+        "tail_start_frame",
+        "tail_stop_frame",
+        "minutes_before_end_start",
+        "minutes_before_end_stop",
+    ]
+    grouped = tail_results.groupby(group_columns, dropna=False, sort=True)
+    summary = grouped[
+        [
+            "tail_requested_frames",
+            "tail_observed_frames",
+            "tail_observed_frame_fraction",
+            "technical_tail_qc_error",
+        ]
+    ].first().reset_index()
+    for metric_name, metric_definition in metric_definitions.items():
+        metric_column = metric_definition["column"]
+        values = grouped[metric_column].agg(
+            mean_fraction="mean",
+            median_fraction="median",
+            flagged_fish_fraction=lambda series: series.gt(threshold).where(
+                series.notna()
+            ).mean(),
+        ).reset_index()
+        values = values.rename(
+            columns={
+                "mean_fraction": f"{metric_name}_mean_fraction",
+                "median_fraction": f"{metric_name}_median_fraction",
+                "flagged_fish_fraction": f"{metric_name}_flagged_fish_fraction",
+            }
+        )
+        summary = summary.merge(values, on=group_columns, how="left", validate="one_to_one")
+    return summary
+
+
+def summarize_qtl_tail_deterioration(experiment_metrics, metric_definitions):
+    """Compare the first and last ten minutes of each recording tail."""
+    metric_definitions = dict(metric_definitions)
+    group_columns = [
+        "experiment_key",
+        "experiment",
+        "experiment_label",
+        "date",
+        "duration_seconds",
+        "video_frame_count",
+        "short_recording",
+    ]
+    required_columns = set(group_columns + ["tail_bin_index"])
+    required_columns.update(
+        f"{metric_name}_mean_fraction" for metric_name in metric_definitions
+    )
+    missing_columns = required_columns - set(experiment_metrics.columns)
+    if missing_columns:
+        raise ValueError(
+            "experiment_metrics is missing columns: " + ", ".join(sorted(missing_columns))
+        )
+
+    summaries = []
+    for group_values, experiment_data in experiment_metrics.groupby(
+        group_columns,
+        dropna=False,
+        sort=True,
+    ):
+        experiment_data = experiment_data.sort_values("tail_bin_index")
+        row = dict(zip(group_columns, group_values))
+        row["tail_bin_count"] = len(experiment_data)
+        for metric_name in metric_definitions:
+            metric_column = f"{metric_name}_mean_fraction"
+            early_mean = experiment_data.loc[
+                experiment_data["tail_bin_index"].lt(2), metric_column
+            ].mean()
+            late_mean = experiment_data.loc[
+                experiment_data["tail_bin_index"].ge(4), metric_column
+            ].mean()
+            row[f"{metric_name}_early_mean_fraction"] = early_mean
+            row[f"{metric_name}_late_mean_fraction"] = late_mean
+            row[f"{metric_name}_late_minus_early"] = late_mean - early_mean
+        summaries.append(row)
+    return pd.DataFrame(summaries)
+
+
+def plot_qtl_tail_technical_qc(
+    experiment_metrics,
+    metric_definitions,
+    threshold,
+    figure_dpi,
+):
+    """Plot experiment-level tracking metrics against minutes before video end."""
+    threshold = float(threshold)
+    if not np.isfinite(threshold) or not 0 < threshold <= 1:
+        raise ValueError("threshold must be finite and from (0, 1].")
+    metric_definitions = dict(metric_definitions)
+    required_columns = {
+        "experiment_label",
+        "short_recording",
+        "minutes_before_end_start",
+        "minutes_before_end_stop",
+    }
+    required_columns.update(
+        f"{metric_name}_mean_fraction" for metric_name in metric_definitions
+    )
+    missing_columns = required_columns - set(experiment_metrics.columns)
+    if missing_columns:
+        raise ValueError(
+            "experiment_metrics is missing columns: " + ", ".join(sorted(missing_columns))
+        )
+
+    data = experiment_metrics.copy()
+    data["minutes_before_end_midpoint"] = (
+        data["minutes_before_end_start"] + data["minutes_before_end_stop"]
+    ) / 2
+    short_labels = data.loc[data["short_recording"], "experiment_label"].drop_duplicates()
+    short_colors = dict(zip(short_labels, sns.color_palette("tab10", len(short_labels))))
+    figure, axes = plt.subplots(
+        len(metric_definitions),
+        1,
+        figsize=(11, 10),
+        dpi=figure_dpi,
+        sharex=True,
+        squeeze=False,
+    )
+    axes = axes.ravel()
+    for axis, (metric_name, metric_definition) in zip(axes, metric_definitions.items()):
+        value_column = f"{metric_name}_mean_fraction"
+        for experiment_label, experiment_data in data.groupby("experiment_label", sort=False):
+            short_recording = bool(experiment_data["short_recording"].iloc[0])
+            axis.plot(
+                experiment_data["minutes_before_end_midpoint"],
+                experiment_data[value_column],
+                color=short_colors.get(experiment_label, "0.72"),
+                linewidth=2.0 if short_recording else 0.8,
+                alpha=0.95 if short_recording else 0.45,
+                label=experiment_label if short_recording else None,
+                zorder=3 if short_recording else 1,
+            )
+        axis.axhline(
+            threshold,
+            color=metric_definition["color"],
+            linestyle="--",
+            linewidth=1.25,
+            label=f"technical threshold > {threshold:g}",
+            zorder=2,
+        )
+        axis.set_yscale("symlog", linthresh=threshold, linscale=1)
+        axis.set_ylim(bottom=0)
+        axis.set_ylabel(metric_definition["label"])
+        sns.despine(ax=axis)
+
+    axes[-1].set_xlabel("Minutes before video end")
+    axes[-1].set_xlim(-30, 0)
+    legend_handles = [
+        Line2D([0], [0], color="0.72", linewidth=1.2, label="recording ≥ 3 h 5 min")
+    ]
+    legend_handles.extend(
+        Line2D([0], [0], color=color, linewidth=2, label=label)
+        for label, color in short_colors.items()
+    )
+    legend_handles.append(
+        Line2D(
+            [0],
+            [0],
+            color="0.25",
+            linestyle="--",
+            linewidth=1.25,
+            label=f"technical threshold > {threshold:g}",
+        )
+    )
+    axes[0].legend(
+        handles=legend_handles,
+        title="Short recordings (< 3 h 5 min)",
+        frameon=False,
+        bbox_to_anchor=(1.01, 1),
+        loc="upper left",
+    )
+    figure.suptitle(
+        "Tracking integrity in the final 30 minutes of each video",
+        fontweight="bold",
+    )
+    figure.tight_layout(rect=[0, 0, 0.82, 0.97])
+    return figure, axes
 
 
 def collect_qtl_technical_qc(
