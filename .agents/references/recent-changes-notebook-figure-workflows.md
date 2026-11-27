@@ -1,5 +1,68 @@
 # Recent Changes - Notebook Figure Workflows
 
+### 2026-11-25 - Add experiment-level QTL QC summary statistics
+
+- Slice goal: Provide a compact experiment-level view of the distributions underlying every fish-level QTL QC metric.
+- What changed: `QTLQualityControl.ipynb` now displays and exports `qtl_quality_control_by_experiment.csv`, with one row per experiment and minimum, median, and maximum columns for every metric registered in `QC_METRICS`. Statistics use all experiment-animal rows, including flagged and excluded samples, and skip missing values within each experiment-metric group.
+- Rerun implications: Restart and rerun QTL QC through Section 6 to refresh the experiment summary; matching trajectory caches remain reusable.
+- Validation performed: Parsed all 33 notebook cells, compiled all 19 code cells, and confirmed unique cell IDs. Synthetic checks covered all nine registered metrics, chronological experiment ordering, minimum/median/maximum column order, inclusion of an excluded extreme value, partial and entirely missing metric values, conditional CSV export, missing required columns, and inconsistent experiment identifiers. `git diff --check` passed with only the existing notebook line-ending warning. NAS inputs and outputs were not accessed or rewritten.
+
+### 2026-11-19 - Consolidate QTL exclusions into metadata
+
+- Slice goal: Export the user-provided QTL animal metadata with one final exclusion decision and traceable provenance per sample.
+- What changed: Added `QTLMetadataExclusions.ipynb` to preserve the `MetaData_QTL.xlsx` `AllAn` table and combine `qtl_quality_control_excluded.csv`, active rows from `qtl_technical_qc_flagged.csv`, and user-listed manual experiments by unique `anNr`. The output appends categorical `excluded` and `exclusion_source` columns, forces `esc`/`na` genotypes to literal `na`, and writes a per-line included/excluded/not-applicable summary.
+- Rerun implications: Rerun both QC notebooks far enough to refresh their canonical subset CSVs, edit the manual experiment-ID list if needed, then run the new notebook. The source workbook is read only and remains unchanged.
+- Validation performed: Parsed all seven notebook cells, compiled all three code cells, confirmed unique cell IDs, passed helper and end-to-end synthetic checks for canonical QC subsets, overlapping sources, manual folder matching, roster ranges, column preservation, and `esc`/`na` overrides, and passed all 57 maintained `unittest` tests. NAS inputs and output CSVs were not accessed or written.
+
+### 2026-11-19 - Select active recording-QC metrics and correlate them with SI
+
+- Slice goal: Let recording QC distinguish active technical flags from secondary diagnostics and review each technical metric's relationship with individual shoaling index.
+- What changed: `QTLRecordingQC.ipynb` now exposes a validated `TECHNICAL_QC_FLAGGING_METRICS` list, defaulting to all three registered metrics. Only active metrics contribute aggregate flags, missingness, reasons, flagged CSV rows, occupancy selection, and final SI overlays; all metrics retain values and individual strict-threshold flags. New pooled and Sel1/Sel3 figures report complete-case Pearson correlations, p-values, sample counts, and linear fits, with active threshold overlays and diagnostic-only labels for inactive metrics. `functions/technical_trajectory_qc.py` accepts an optional active-metric subset while preserving all-metrics behavior by default.
+- Rerun implications: Restart and rerun recording QC from setup through the full-frame section after changing the active list. Existing full-frame and tail caches remain reusable; rerun the final figure cells to write `qtl_recording_qc_si_correlations` and `qtl_recording_qc_si_correlations_by_selection_family` PNG/PDF outputs.
+- Validation performed: Parsed all 21 notebook cells, compiled all 11 code cells, and confirmed unique cell IDs. Synthetic checks covered active-only aggregate flags, inactive individual diagnostics, invalid selections, all-metrics backward compatibility, inactive distribution labels, and pooled/family correlation rendering with active overlays and complete-pair annotations. All 20 technical-QC tests and all 57 maintained repository tests passed; whitespace validation passed. NAS inputs, caches, CSVs, and figures were not accessed or rewritten.
+
+### 2026-11-19 - Add flagged-sample occupancy to QTL recording QC
+
+- Slice goal: Show the selected-window spatial occupancy of every fish crossing a strict recording-QC technical threshold.
+- What changed: `QTLRecordingQC.ipynb` now orders `technical_qc_flag` samples chronologically, loads each affected experiment once using the QTL one-second trajectory-cache convention, and renders a seven-column 40-by-40 occupancy grid with shared count scaling, compact technical reasons, dish boundaries, and explicit unavailable-map placeholders. The new PNG/PDF stem is `qtl_recording_qc_flagged_occupancy_heatmaps`; missing-metric-only samples remain excluded.
+- Rerun implications: Rerun the notebook through the new occupancy section after full-frame technical QC. Matching QTL one-second trajectory caches are reusable; technical cache schemas, thresholds, and CSV schemas are unchanged.
+- Validation performed: Notebook JSON parsing, code-cell compilation, cell-ID uniqueness, synthetic selection/collector/rendering checks, dish-use and technical-QC tests, and whitespace validation. NAS inputs, caches, and output figures were not accessed or rewritten.
+
+### 2026-11-19 - Add score-based QTL QC exclusions
+
+- Slice goal: Label severe active QC outliers for exclusion, retain secondary diagnostics for inactive metrics, and provide final review tables and an exclusion-only SI overlay.
+- What changed: `QTLQualityControl.ipynb` labels samples `excluded` only when `qc_outlier_flag` is true and the active-metric outlier score is strictly above 20. All metrics now retain zMAD, raw-threshold, outlier, and missing diagnostics; inactive threshold crossings are summarized in `secondary_flags` without affecting aggregate QC, score, or exclusion. The enriched all-samples and review-flagged CSVs share a comprehensive schema, a new excluded-only CSV uses the same columns, and a second SI figure overlays excluded samples while calculating mean and SD from retained samples. Excluded samples are also marked in every QC-metric/SI correlation panel without being removed from its statistics, and Section 10 reports excluded counts by line and overall.
+- Rerun implications: Restart and rerun QTL QC from Settings through the end to refresh tables and figures. Matching trajectory caches remain reusable because raw trajectory-derived metrics and cache schemas are unchanged.
+- Validation performed: Parsed all 32 notebook cells, compiled all 18 code cells, and confirmed unique cell IDs. Synthetic checks covered setting validation, active-only and secondary-only crossings, fixed-cutoff diagnostics, strict score boundaries, the complete 80-column table schema, excluded-row filtering, retained-only SI summaries, active/secondary correlation overlays with unchanged all-case statistics, and per-line/overall exclusion counts. The exclusion and correlation figures were rendered and visually inspected; all 54 repository tests passed. `git diff --check` reported only existing line-ending warnings. NAS inputs, caches, CSVs, and figures were not accessed or rewritten.
+
+### 2026-11-18 - Report QTL stationary time in seconds
+
+- Slice goal: Make the stationary metric transparent at the default zero-speed cutoff and report an interpretable total instead of a proportion.
+- What changed: `QTLQualityControl.ipynb` now accepts nonnegative stationary-speed thresholds, defaults to an inclusive 0 mm/s cutoff, and writes `stationary_time_seconds`. Each valid adjacent sampled-position pair at or below the cutoff contributes `TRAJECTORY_FRAME_STRIDE / FPS` seconds; at the default 30-frame stride and 30 FPS this is exactly one second per pair. Invalid and cross-segment pairs remain excluded, and no valid pairs remain missing.
+- Rerun implications: Restart and rerun QTL QC from Settings through the end to refresh CSV schemas, flags, tables, and figures. Matching trajectory caches remain reusable because stationary seconds are recalculated from cached coordinates.
+- Validation performed: Parsed and compiled the notebook, ran synthetic threshold/duration/segment/missing-data checks, confirmed the old proportion column is absent from source, and checked the repository diff. NAS inputs, caches, CSVs, and figures were not accessed or rewritten.
+
+### 2026-11-18 - Make QTL QC flagging metrics user-selectable
+
+- Slice goal: Let users choose which fish-level QC metrics determine aggregate flags, missing-data review, and the outlier score without removing the other metric plots or values.
+- What changed: `QTLQualityControl.ipynb` now exposes `QC_FLAGGING_METRICS`, validates a nonempty unique metric selection with at least one zMAD metric, and derives aggregate outlier/missing flags, reasons, and scores only from that selection. Omitted metrics retain raw values and diagnostic-only plots but have no thresholds, zMADs, flags, overlays, or counts; the comprehensive metrics CSV keeps its existing columns.
+- Rerun implications: Restart and rerun from Settings through the end after changing the list. Matching trajectory caches remain reusable; output filenames and raw metric calculations are unchanged.
+- Validation performed: Parsed all 32 notebook cells, compiled all 18 code cells, and confirmed unique cell IDs. Synthetic subset checks covered invalid settings, active/inactive outliers and missingness, fixed-cutoff flag-only behavior, score composition, retained inactive table values, diagnostic-only experiment/correlation/line-date plots, and active-only final-SI overlays. NAS inputs, caches, CSVs, and figures were not accessed or rewritten.
+
+### 2026-11-18 - Add QTL jump-size distribution figures
+
+- Slice goal: Show routine and extreme frame-to-frame displacement sizes in the recording-QC workflow, separated by selection family and experiment.
+- What changed: Full-frame technical QC now caches strictly positive jump-size histograms plus exact per-fish median and 99.9th-percentile nonzero jump sizes. `QTLRecordingQC.ipynb` adds pooled Sel1/Sel3 distributions with shared, data-driven limits, logarithmic x axes, linear y axes, the 10 mm/frame cutoff, and a line/date-ordered point plot. Exact-zero distances are excluded only from these descriptive summaries; existing implausible-jump fractions, technical flags, and CSV schemas are unchanged.
+- Rerun implications: Full-frame technical caches rebuild once under schema v3; tail caches remain reusable. Rerun the notebook through the final figure section to create three new PNG/PDF outputs.
+- Validation performed: Added synthetic accumulator, cache, collector, and rendering tests; all 17 `tests.test_technical_trajectory_qc` tests passed. Notebook JSON parsing, code-cell compilation, and synthetic plot rendering passed. NAS inputs, caches, CSVs, and figures were not accessed or rewritten.
+
+### 2026-11-17 - Add inaccessible-dish QTL QC metrics
+
+- Slice goal: Add thresholded inaccessible-area and inaccessible-bin distance metrics to fish-level QTL quality control.
+- What changed: `functions.dish_use.analyze_dish_use` now classifies eligible bins at or below an inclusive sampled-position threshold and returns their dish proportion and median centre distance, using the dish radius when no inaccessible bins remain. `QTLQualityControl.ipynb` exposes a default-zero threshold and registers both values as two-sided zMAD metrics throughout QC flags, tables, exports, plots, correlations, summaries, and outlier review.
+- Rerun implications: Restart and rerun QTL QC from Settings through the end to refresh its nine-metric CSVs and figures. Matching trajectory caches remain reusable because derived metrics are recalculated from cached coordinates.
+- Validation performed: All eight `tests.test_dish_use` tests passed. Parsed the notebook JSON, compiled all 18 code cells, and confirmed 32 unique cell IDs. Synthetic trajectory and cohort data verified the two new values, inclusive default-zero classification, two-tailed zMAD flags, nine-metric/eight-zMAD registration, pooled 5-by-2 and family 9-by-2 correlation layouts, and rendered per-experiment/final-SI figures; both previews were visually inspected and removed. `git diff --check` passed with only existing notebook line-ending warnings. NAS inputs, caches, CSVs, and figures were not accessed or rewritten.
+
 ### 2026-11-13 - Add non-outlier occupancy comparison heatmaps
 
 - Slice goal: Compare the existing QTL QC outlier occupancy grid with high- and low-score non-outlier samples.

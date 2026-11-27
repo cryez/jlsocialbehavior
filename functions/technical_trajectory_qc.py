@@ -13,8 +13,21 @@ import pandas as pd
 import seaborn as sns
 
 
-TECHNICAL_QC_CACHE_SCHEMA = "technical-trajectory-qc-v1"
+TECHNICAL_QC_CACHE_SCHEMA = "technical-trajectory-qc-v3"
 TAIL_TECHNICAL_QC_CACHE_SCHEMA = "technical-trajectory-tail-qc-v1"
+
+
+@dataclass(frozen=True)
+class JumpSizeSummary:
+    """Per-fish nonzero frame-to-frame jump-size summaries."""
+
+    histogram_edges_mm: np.ndarray
+    histogram_counts: np.ndarray
+    histogram_underflow_count: np.ndarray
+    histogram_overflow_count: np.ndarray
+    nonzero_jump_count: np.ndarray
+    median_mm_per_frame: np.ndarray
+    p999_mm_per_frame: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -29,6 +42,7 @@ class TechnicalTrajectoryResult:
     missing_position_fraction: np.ndarray
     outside_dish_fraction: np.ndarray
     implausible_jump_fraction: np.ndarray
+    jump_size_summary: JumpSizeSummary = None
 
 
 @dataclass(frozen=True)
@@ -50,6 +64,7 @@ class TechnicalTrajectoryAccumulator:
         dish_radius_mm,
         max_jump_mm_per_frame,
         requested_frames,
+        jump_size_bin_edges_mm=None,
     ):
         self.n_fish = int(n_fish)
         self.centres_px = np.asarray(centres_px, dtype=float)
@@ -78,6 +93,23 @@ class TechnicalTrajectoryAccumulator:
         self.missing_position_count = np.zeros(self.n_fish, dtype=np.int64)
         self.outside_dish_count = np.zeros(self.n_fish, dtype=np.int64)
         self.implausible_jump_count = np.zeros(self.n_fish, dtype=np.int64)
+        if jump_size_bin_edges_mm is None:
+            self._jump_size_bin_edges_mm = None
+            self._jump_size_values = None
+        else:
+            edges = np.asarray(jump_size_bin_edges_mm, dtype=float)
+            if (
+                edges.ndim != 1
+                or edges.size < 2
+                or not np.isfinite(edges).all()
+                or edges[0] <= 0
+                or np.any(np.diff(edges) <= 0)
+            ):
+                raise ValueError(
+                    "jump_size_bin_edges_mm must be finite, positive, and strictly increasing."
+                )
+            self._jump_size_bin_edges_mm = edges.copy()
+            self._jump_size_values = [[] for _ in range(self.n_fish)]
         self._previous_xy_mm = None
         self._previous_valid = None
 
@@ -85,6 +117,21 @@ class TechnicalTrajectoryAccumulator:
         """Prevent jump comparisons across noncontiguous requested segments."""
         self._previous_xy_mm = None
         self._previous_valid = None
+
+    def _record_jump_distances(self, distances, valid):
+        if self._jump_size_values is None:
+            return
+        distances = np.asarray(distances, dtype=float)
+        valid = np.asarray(valid, dtype=bool)
+        if distances.ndim != 2 or valid.shape != distances.shape:
+            raise ValueError("Jump distances and validity must have matching 2-D shapes.")
+        for fish_index in range(self.n_fish):
+            values = distances[
+                valid[:, fish_index] & (distances[:, fish_index] > 0),
+                fish_index,
+            ]
+            if values.size:
+                self._jump_size_values[fish_index].append(values.copy())
 
     def add_chunk(self, raw_xy_px):
         """Accumulate one consecutive chunk shaped ``(frames, fish, 2)``."""
@@ -117,6 +164,10 @@ class TechnicalTrajectoryAccumulator:
                 boundary_valid
                 & (boundary_distance > self.max_jump_mm_per_frame)
             )
+            self._record_jump_distances(
+                boundary_distance[np.newaxis, :],
+                boundary_valid[np.newaxis, :],
+            )
 
         if raw_xy_px.shape[0] > 1:
             pair_valid = valid[:-1] & valid[1:]
@@ -127,6 +178,7 @@ class TechnicalTrajectoryAccumulator:
                 pair_valid
                 & (frame_distance > self.max_jump_mm_per_frame)
             ).sum(axis=0)
+            self._record_jump_distances(frame_distance, pair_valid)
 
         self._previous_xy_mm = xy_mm[-1].copy()
         self._previous_valid = valid[-1].copy()
@@ -139,6 +191,48 @@ class TechnicalTrajectoryAccumulator:
         unavailable_frames = self.requested_frames - self.observed_frames
         missing_count = self.missing_position_count + unavailable_frames
         denominator = float(self.requested_frames)
+        jump_size_summary = None
+        if self._jump_size_values is not None:
+            histogram_counts = np.zeros(
+                (self.n_fish, self._jump_size_bin_edges_mm.size - 1),
+                dtype=np.int64,
+            )
+            histogram_underflow_count = np.zeros(self.n_fish, dtype=np.int64)
+            histogram_overflow_count = np.zeros(self.n_fish, dtype=np.int64)
+            nonzero_jump_count = np.zeros(self.n_fish, dtype=np.int64)
+            median_mm_per_frame = np.full(self.n_fish, np.nan, dtype=float)
+            p999_mm_per_frame = np.full(self.n_fish, np.nan, dtype=float)
+            for fish_index, chunks in enumerate(self._jump_size_values):
+                values = (
+                    np.concatenate(chunks)
+                    if chunks
+                    else np.empty(0, dtype=float)
+                )
+                nonzero_jump_count[fish_index] = values.size
+                if not values.size:
+                    continue
+                histogram_counts[fish_index], _ = np.histogram(
+                    values,
+                    bins=self._jump_size_bin_edges_mm,
+                )
+                histogram_underflow_count[fish_index] = np.count_nonzero(
+                    values < self._jump_size_bin_edges_mm[0]
+                )
+                histogram_overflow_count[fish_index] = np.count_nonzero(
+                    values > self._jump_size_bin_edges_mm[-1]
+                )
+                median_mm_per_frame[fish_index], p999_mm_per_frame[fish_index] = (
+                    np.quantile(values, [0.5, 0.999])
+                )
+            jump_size_summary = JumpSizeSummary(
+                histogram_edges_mm=self._jump_size_bin_edges_mm.copy(),
+                histogram_counts=histogram_counts,
+                histogram_underflow_count=histogram_underflow_count,
+                histogram_overflow_count=histogram_overflow_count,
+                nonzero_jump_count=nonzero_jump_count,
+                median_mm_per_frame=median_mm_per_frame,
+                p999_mm_per_frame=p999_mm_per_frame,
+            )
         return TechnicalTrajectoryResult(
             requested_frames=self.requested_frames,
             observed_frames=self.observed_frames,
@@ -148,6 +242,7 @@ class TechnicalTrajectoryAccumulator:
             missing_position_fraction=missing_count / denominator,
             outside_dish_fraction=self.outside_dish_count / denominator,
             implausible_jump_fraction=self.implausible_jump_count / denominator,
+            jump_size_summary=jump_size_summary,
         )
 
 
@@ -306,6 +401,7 @@ def analyze_trajectory_file(
     dish_radius_mm,
     max_jump_mm_per_frame,
     chunk_frames=50_000,
+    jump_size_bin_edges_mm=None,
 ):
     """Read requested full-resolution segments and calculate technical metrics."""
     trajectory_path = Path(trajectory_path)
@@ -322,6 +418,7 @@ def analyze_trajectory_file(
         dish_radius_mm=dish_radius_mm,
         max_jump_mm_per_frame=max_jump_mm_per_frame,
         requested_frames=requested_frames,
+        jump_size_bin_edges_mm=jump_size_bin_edges_mm,
     )
 
     if trajectory_path.suffix.casefold() == ".npy":
@@ -376,6 +473,7 @@ def technical_cache_path(
     px_per_mm,
     dish_radius_mm,
     max_jump_mm_per_frame,
+    jump_size_bin_edges_mm=None,
 ):
     """Return the independent technical-QC cache path and its complete key."""
     trajectory_path = Path(trajectory_path)
@@ -394,6 +492,11 @@ def technical_cache_path(
         "px_per_mm": float(px_per_mm),
         "dish_radius_mm": float(dish_radius_mm),
         "max_jump_mm_per_frame": float(max_jump_mm_per_frame),
+        "jump_size_bin_edges_mm": (
+            None
+            if jump_size_bin_edges_mm is None
+            else np.asarray(jump_size_bin_edges_mm, dtype=float).tolist()
+        ),
     }
     digest = hashlib.sha1(
         json.dumps(cache_key, sort_keys=True, default=str).encode("utf-8")
@@ -413,6 +516,7 @@ def analyze_trajectory_file_cached(
     dish_radius_mm,
     max_jump_mm_per_frame,
     chunk_frames=50_000,
+    jump_size_bin_edges_mm=None,
 ):
     """Load or calculate one experiment's independent technical-QC result."""
     cache_path, cache_key = technical_cache_path(
@@ -425,9 +529,29 @@ def analyze_trajectory_file_cached(
         px_per_mm=px_per_mm,
         dish_radius_mm=dish_radius_mm,
         max_jump_mm_per_frame=max_jump_mm_per_frame,
+        jump_size_bin_edges_mm=jump_size_bin_edges_mm,
     )
     if use_cache and cache_path.exists():
         with np.load(cache_path, allow_pickle=False) as cached:
+            jump_size_summary = None
+            if "jump_size_histogram_counts" in cached.files:
+                jump_size_summary = JumpSizeSummary(
+                    histogram_edges_mm=cached["jump_size_histogram_edges_mm"].astype(float),
+                    histogram_counts=cached["jump_size_histogram_counts"].astype(np.int64),
+                    histogram_underflow_count=cached[
+                        "jump_size_histogram_underflow_count"
+                    ].astype(np.int64),
+                    histogram_overflow_count=cached[
+                        "jump_size_histogram_overflow_count"
+                    ].astype(np.int64),
+                    nonzero_jump_count=cached["jump_size_nonzero_jump_count"].astype(
+                        np.int64
+                    ),
+                    median_mm_per_frame=cached[
+                        "jump_size_median_mm_per_frame"
+                    ].astype(float),
+                    p999_mm_per_frame=cached["jump_size_p999_mm_per_frame"].astype(float),
+                )
             result = TechnicalTrajectoryResult(
                 requested_frames=int(cached["requested_frames"]),
                 observed_frames=int(cached["observed_frames"]),
@@ -437,6 +561,7 @@ def analyze_trajectory_file_cached(
                 missing_position_fraction=cached["missing_position_fraction"].astype(float),
                 outside_dish_fraction=cached["outside_dish_fraction"].astype(float),
                 implausible_jump_fraction=cached["implausible_jump_fraction"].astype(float),
+                jump_size_summary=jump_size_summary,
             )
         return result, cache_path, True
 
@@ -449,21 +574,42 @@ def analyze_trajectory_file_cached(
         dish_radius_mm=dish_radius_mm,
         max_jump_mm_per_frame=max_jump_mm_per_frame,
         chunk_frames=chunk_frames,
+        jump_size_bin_edges_mm=jump_size_bin_edges_mm,
     )
     if use_cache:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(
-            cache_path,
-            requested_frames=np.asarray(result.requested_frames),
-            observed_frames=np.asarray(result.observed_frames),
-            missing_position_count=result.missing_position_count,
-            outside_dish_count=result.outside_dish_count,
-            implausible_jump_count=result.implausible_jump_count,
-            missing_position_fraction=result.missing_position_fraction,
-            outside_dish_fraction=result.outside_dish_fraction,
-            implausible_jump_fraction=result.implausible_jump_fraction,
-            meta_json=np.asarray(json.dumps(cache_key, sort_keys=True, default=str)),
-        )
+        cache_values = {
+            "requested_frames": np.asarray(result.requested_frames),
+            "observed_frames": np.asarray(result.observed_frames),
+            "missing_position_count": result.missing_position_count,
+            "outside_dish_count": result.outside_dish_count,
+            "implausible_jump_count": result.implausible_jump_count,
+            "missing_position_fraction": result.missing_position_fraction,
+            "outside_dish_fraction": result.outside_dish_fraction,
+            "implausible_jump_fraction": result.implausible_jump_fraction,
+            "meta_json": np.asarray(json.dumps(cache_key, sort_keys=True, default=str)),
+        }
+        if result.jump_size_summary is not None:
+            cache_values.update(
+                {
+                    "jump_size_histogram_edges_mm": result.jump_size_summary.histogram_edges_mm,
+                    "jump_size_histogram_counts": result.jump_size_summary.histogram_counts,
+                    "jump_size_histogram_underflow_count": (
+                        result.jump_size_summary.histogram_underflow_count
+                    ),
+                    "jump_size_histogram_overflow_count": (
+                        result.jump_size_summary.histogram_overflow_count
+                    ),
+                    "jump_size_nonzero_jump_count": (
+                        result.jump_size_summary.nonzero_jump_count
+                    ),
+                    "jump_size_median_mm_per_frame": (
+                        result.jump_size_summary.median_mm_per_frame
+                    ),
+                    "jump_size_p999_mm_per_frame": result.jump_size_summary.p999_mm_per_frame,
+                }
+            )
+        np.savez_compressed(cache_path, **cache_values)
     return result, cache_path, False
 
 
@@ -1002,6 +1148,7 @@ def collect_qtl_technical_qc(
     cache_dir,
     use_cache,
     max_jump_mm_per_frame,
+    jump_size_bin_edges_mm=None,
 ):
     """Collect independent full-frame technical metrics for QTL experiment-fish rows."""
     results = []
@@ -1044,6 +1191,7 @@ def collect_qtl_technical_qc(
                 px_per_mm=px_per_mm,
                 dish_radius_mm=dish_radius_mm,
                 max_jump_mm_per_frame=max_jump_mm_per_frame,
+                jump_size_bin_edges_mm=jump_size_bin_edges_mm,
             )
             if technical_result.observed_frames < technical_result.requested_frames:
                 warnings.warn(
@@ -1068,6 +1216,35 @@ def collect_qtl_technical_qc(
                     "technical_qc_error": "",
                 }
             )
+            jump_size_summary = technical_result.jump_size_summary
+            if jump_size_summary is None:
+                experiment_metrics["jump_size_histogram_counts"] = [None] * len(
+                    experiment_metrics
+                )
+                experiment_metrics["jump_size_histogram_underflow_count"] = np.nan
+                experiment_metrics["jump_size_histogram_overflow_count"] = np.nan
+                experiment_metrics["jump_size_nonzero_jump_count"] = np.nan
+                experiment_metrics["jump_size_median_mm_per_frame"] = np.nan
+                experiment_metrics["jump_size_p999_mm_per_frame"] = np.nan
+            else:
+                experiment_metrics["jump_size_histogram_counts"] = [
+                    row.copy() for row in jump_size_summary.histogram_counts
+                ]
+                experiment_metrics["jump_size_histogram_underflow_count"] = (
+                    jump_size_summary.histogram_underflow_count
+                )
+                experiment_metrics["jump_size_histogram_overflow_count"] = (
+                    jump_size_summary.histogram_overflow_count
+                )
+                experiment_metrics["jump_size_nonzero_jump_count"] = (
+                    jump_size_summary.nonzero_jump_count
+                )
+                experiment_metrics["jump_size_median_mm_per_frame"] = (
+                    jump_size_summary.median_mm_per_frame
+                )
+                experiment_metrics["jump_size_p999_mm_per_frame"] = (
+                    jump_size_summary.p999_mm_per_frame
+                )
             experiment_metrics = (
                 experiment_metrics.merge(
                     expected_samples,
@@ -1095,8 +1272,14 @@ def collect_qtl_technical_qc(
                 "missing_position_fraction",
                 "outside_dish_fraction",
                 "implausible_jump_fraction",
+                "jump_size_histogram_counts",
+                "jump_size_histogram_underflow_count",
+                "jump_size_histogram_overflow_count",
+                "jump_size_nonzero_jump_count",
+                "jump_size_median_mm_per_frame",
+                "jump_size_p999_mm_per_frame",
             ):
-                failed[column] = np.nan
+                failed[column] = None if column == "jump_size_histogram_counts" else np.nan
             failed["technical_cache_hit"] = False
             failed["technical_cache_path"] = ""
             failed["technical_qc_error"] = message
@@ -1110,11 +1293,41 @@ def collect_qtl_technical_qc(
     return technical_results
 
 
-def add_technical_qc_flags(qc_table, technical_results, metric_definitions, threshold):
-    """Merge independent metrics and add strict upper-threshold technical flags."""
+def _validate_active_metric_names(metric_definitions, active_metric_names):
+    """Validate an ordered nonempty subset of registered technical metrics."""
+    metric_names = tuple(metric_definitions)
+    if active_metric_names is None:
+        return metric_names
+    if not isinstance(active_metric_names, (list, tuple)) or not active_metric_names:
+        raise ValueError("active_metric_names must be a nonempty list or tuple.")
+    if not all(isinstance(metric_name, str) for metric_name in active_metric_names):
+        raise ValueError("active_metric_names must contain metric-name strings.")
+    if len(set(active_metric_names)) != len(active_metric_names):
+        raise ValueError("active_metric_names must not contain duplicate metric names.")
+    unknown_metrics = set(active_metric_names) - set(metric_names)
+    if unknown_metrics:
+        raise ValueError(
+            "active_metric_names contains unknown metric key(s): "
+            + ", ".join(sorted(unknown_metrics))
+        )
+    return tuple(active_metric_names)
+
+
+def add_technical_qc_flags(
+    qc_table,
+    technical_results,
+    metric_definitions,
+    threshold,
+    active_metric_names=None,
+):
+    """Merge metrics and aggregate strict flags only across active metrics."""
     threshold = float(threshold)
     if not np.isfinite(threshold) or not 0 <= threshold <= 1:
         raise ValueError("threshold must be finite and from 0 to 1.")
+    active_metric_names = _validate_active_metric_names(
+        metric_definitions,
+        active_metric_names,
+    )
 
     flagged = qc_table.merge(
         technical_results,
@@ -1122,13 +1335,17 @@ def add_technical_qc_flags(qc_table, technical_results, metric_definitions, thre
         how="left",
         validate="one_to_one",
     )
-    fraction_columns = [info["column"] for info in metric_definitions.values()]
-    flag_columns = []
     for metric_name, metric_info in metric_definitions.items():
         flag_column = f"{metric_name}_technical_flag"
         flagged[flag_column] = flagged[metric_info["column"]].gt(threshold).fillna(False)
-        flag_columns.append(flag_column)
 
+    fraction_columns = [
+        metric_definitions[metric_name]["column"]
+        for metric_name in active_metric_names
+    ]
+    flag_columns = [
+        f"{metric_name}_technical_flag" for metric_name in active_metric_names
+    ]
     flagged["technical_qc_flag"] = flagged[flag_columns].any(axis=1)
     flagged["technical_qc_missing_flag"] = flagged[fraction_columns].isna().any(axis=1)
 
@@ -1136,11 +1353,281 @@ def add_technical_qc_flags(qc_table, technical_results, metric_definitions, thre
         return "; ".join(
             metric_info["label"] + " > threshold"
             for metric_name, metric_info in metric_definitions.items()
+            if metric_name in active_metric_names
             if row[f"{metric_name}_technical_flag"]
         )
 
     flagged["technical_qc_reasons"] = flagged.apply(reason_text, axis=1)
     return flagged
+
+
+def plot_pooled_jump_size_distributions(
+    data,
+    family_column,
+    family_order,
+    family_colors,
+    histogram_edges_mm,
+    figure_dpi,
+    threshold_mm_per_frame,
+    histogram_column="jump_size_histogram_counts",
+    underflow_column="jump_size_histogram_underflow_count",
+    overflow_column="jump_size_histogram_overflow_count",
+):
+    """Plot pooled nonzero jump-size densities separately for each family."""
+    edges = np.asarray(histogram_edges_mm, dtype=float)
+    if (
+        edges.ndim != 1
+        or edges.size < 2
+        or not np.isfinite(edges).all()
+        or edges[0] <= 0
+        or np.any(np.diff(edges) <= 0)
+    ):
+        raise ValueError("histogram_edges_mm must be finite, positive, and increasing.")
+
+    summaries = {}
+    for family in family_order:
+        family_data = data.loc[data[family_column].eq(family)]
+        available_mask = family_data[histogram_column].map(
+            lambda values: isinstance(values, np.ndarray)
+        )
+        available_data = family_data.loc[available_mask]
+        histogram_rows = [
+            np.asarray(values, dtype=np.int64)
+            for values in available_data[histogram_column].tolist()
+        ]
+        if not histogram_rows:
+            raise ValueError(f"No jump-size histograms are available for {family}.")
+        counts = np.sum(np.stack(histogram_rows), axis=0)
+        if counts.shape != (edges.size - 1,):
+            raise ValueError("Jump-size histogram counts do not match histogram edges.")
+        underflow = int(
+            pd.to_numeric(available_data[underflow_column], errors="coerce")
+            .fillna(0)
+            .sum()
+        )
+        overflow = int(
+            pd.to_numeric(available_data[overflow_column], errors="coerce")
+            .fillna(0)
+            .sum()
+        )
+        total = int(counts.sum() + underflow + overflow)
+        if total <= 0:
+            raise ValueError(f"No valid jumps are available for {family}.")
+        density = counts / (total * np.diff(edges))
+        summaries[family] = {
+            "counts": counts,
+            "underflow": underflow,
+            "overflow": overflow,
+            "total": total,
+            "density": density,
+            "fish_count": int(available_data["QTLID"].nunique()),
+            "experiment_count": int(available_data["experiment_label"].nunique()),
+        }
+
+    occupied_edges = [
+        edges[index + 1]
+        for summary in summaries.values()
+        for index in np.flatnonzero(summary["counts"])
+    ]
+    common_x_max = max(
+        [float(threshold_mm_per_frame) * 2, *occupied_edges]
+    ) * 1.05
+    positive_densities = [
+        value
+        for summary in summaries.values()
+        for value in summary["density"]
+        if value > 0
+    ]
+    common_y_max = max(positive_densities) * 1.05
+
+    figures = {}
+    for family in family_order:
+        summary = summaries[family]
+        figure, axis = plt.subplots(figsize=(10, 6), dpi=figure_dpi)
+        axis.stairs(
+            summary["density"],
+            edges,
+            color=family_colors[family],
+            fill=True,
+            alpha=0.28,
+            linewidth=1.6,
+            label=family,
+        )
+        axis.axvline(
+            threshold_mm_per_frame,
+            color="#762A83",
+            linestyle="--",
+            linewidth=1.6,
+            label=f"Implausible-jump cutoff: {threshold_mm_per_frame:g} mm/frame",
+        )
+        axis.set_xscale("log")
+        axis.set_yscale("linear")
+        axis.set_xlim(edges[0], common_x_max)
+        axis.set_ylim(0, common_y_max)
+        axis.set_xlabel("Jump size (mm/frame)")
+        axis.set_ylabel("Probability density (1/mm)")
+        axis.set_title(
+            f"{family}: pooled nonzero frame-to-frame jump-size distribution\n"
+            f"{summary['total']:,} jumps from {summary['fish_count']} fish "
+            f"across {summary['experiment_count']} experiments",
+            fontweight="bold",
+        )
+        underflow_fraction = summary["underflow"] / summary["total"]
+        overflow_fraction = summary["overflow"] / summary["total"]
+        axis.text(
+            0.98,
+            0.97,
+            f"0 < jump < {edges[0]:g} mm: {summary['underflow']:,} "
+            f"({underflow_fraction:.3g})\n"
+            f"> {edges[-1]:g} mm: {summary['overflow']:,} "
+            f"({overflow_fraction:.3g})",
+            transform=axis.transAxes,
+            ha="right",
+            va="top",
+            fontsize=9,
+            bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none"},
+        )
+        axis.legend(frameon=False)
+        sns.despine(ax=axis)
+        figure.tight_layout()
+        figures[family] = figure
+    return figures
+
+
+def _median_mad_interval(values):
+    numeric = pd.to_numeric(pd.Series(values), errors="coerce").dropna()
+    median = numeric.median()
+    mad = (numeric - median).abs().median()
+    scaled_mad = 1.4826 * mad
+    return median - scaled_mad, median + scaled_mad
+
+
+def plot_jump_size_quantiles_by_experiment(
+    data,
+    family_column,
+    family_order,
+    experiment_order_by_line_and_date,
+    add_plot_positions,
+    line_palette,
+    figure_dpi,
+    median_column="jump_size_median_mm_per_frame",
+    p999_column="jump_size_p999_mm_per_frame",
+):
+    """Plot per-fish nonzero jump-size quantiles by experiment."""
+    metrics = (
+        (median_column, "Median nonzero jump size"),
+        (p999_column, "99.9th-percentile nonzero jump size"),
+    )
+    panel_data = data.loc[data[family_column].isin(family_order)].copy()
+    if panel_data.empty:
+        raise ValueError("No jump-size samples are available for the requested families.")
+    missing_line_colors = set(panel_data["line"].dropna().unique()) - set(line_palette)
+    if missing_line_colors:
+        raise ValueError(
+            "Missing jump-size plot colors for lines: "
+            + ", ".join(sorted(missing_line_colors))
+        )
+
+    experiment_count = panel_data["experiment_label"].nunique()
+    figure, axes = plt.subplots(
+        len(metrics),
+        len(family_order),
+        figsize=(max(13, 0.8 * experiment_count + 4), 10),
+        dpi=figure_dpi,
+        sharey="row",
+        squeeze=False,
+    )
+    plotted_lines = []
+    for row_index, (value_column, value_label) in enumerate(metrics):
+        for column_index, family in enumerate(family_order):
+            axis = axes[row_index, column_index]
+            family_data = panel_data.loc[
+                panel_data[family_column].eq(family)
+                & panel_data[value_column].notna()
+            ].copy()
+            if family_data.empty:
+                raise ValueError(f"No jump-size samples are available for {family}.")
+            order = experiment_order_by_line_and_date(family_data)
+            positioned = add_plot_positions(family_data, order)
+            finite = positioned[positioned[value_column].notna()].copy()
+            family_lines = (
+                family_data[["line"]]
+                .drop_duplicates()
+                .assign(_line_order=lambda frame: frame["line"].str.casefold())
+                .sort_values("_line_order")["line"]
+                .tolist()
+            )
+            plotted_lines.extend(family_lines)
+            axis.scatter(
+                finite["_plot_x"],
+                finite[value_column],
+                s=34,
+                c=finite["line"].map(line_palette),
+                alpha=0.55,
+                edgecolor="white",
+                linewidth=0.4,
+                zorder=2,
+            )
+            sns.pointplot(
+                data=finite,
+                x="experiment_label",
+                y=value_column,
+                hue="line",
+                hue_order=family_lines,
+                palette=line_palette,
+                order=order,
+                dodge=False,
+                estimator=np.median,
+                errorbar=_median_mad_interval,
+                linestyle="-",
+                markers="D",
+                capsize=0.12,
+                legend=False,
+                ax=axis,
+            )
+            axis.set_yscale("log")
+            if row_index == len(metrics) - 1:
+                axis.set_xlabel("Experiment (line, then date)")
+                axis.tick_params(axis="x", labelrotation=90, labelbottom=True)
+            else:
+                axis.set_xlabel("")
+                axis.tick_params(axis="x", labelbottom=False)
+            axis.set_ylabel(f"{value_label} (mm/frame)" if column_index == 0 else "")
+            axis.set_title(
+                family if row_index == 0 else "",
+                fontsize=16,
+                fontweight="bold",
+                pad=12,
+            )
+            sns.despine(ax=axis)
+
+    line_handles = [
+        Line2D(
+            [0],
+            [0],
+            marker="o",
+            linestyle="none",
+            markerfacecolor=line_palette[line],
+            markeredgecolor="white",
+            markersize=7,
+            label=line,
+        )
+        for line in dict.fromkeys(plotted_lines)
+    ]
+    figure.legend(
+        handles=line_handles,
+        title="Line",
+        frameon=False,
+        bbox_to_anchor=(0.84, 0.92),
+        loc="upper left",
+    )
+    figure.suptitle(
+        "Nonzero frame-to-frame jump size per experiment: median and 99.9th percentile",
+        fontweight="bold",
+    )
+    figure.tight_layout(rect=[0, 0, 0.82, 0.95])
+    figure.subplots_adjust(wspace=0.08, hspace=0.16)
+    return figure, axes
 
 
 def plot_technical_qc_distributions(
@@ -1151,8 +1638,13 @@ def plot_technical_qc_distributions(
     add_plot_positions,
     summary_color,
     figure_dpi,
+    active_metric_names=None,
 ):
     """Plot full-frame technical fractions for every experiment-fish sample."""
+    active_metric_names = _validate_active_metric_names(
+        metric_definitions,
+        active_metric_names,
+    )
     order = experiment_order(data)
     positioned = add_plot_positions(data, order)
     fig_width = max(13, 0.8 * len(order) + 3)
@@ -1166,7 +1658,7 @@ def plot_technical_qc_distributions(
     )
     axes = axes.ravel()
 
-    for ax, metric_info in zip(axes, metric_definitions.values()):
+    for ax, (metric_name, metric_info) in zip(axes, metric_definitions.items()):
         value_column = metric_info["column"]
         finite = positioned.loc[positioned[value_column].notna()]
         ax.scatter(
@@ -1209,6 +1701,8 @@ def plot_technical_qc_distributions(
         ax.set_yscale("symlog", linthresh=threshold, linscale=1)
         ax.set_ylim(bottom=0)
         ax.set_ylabel(metric_info["label"])
+        if metric_name not in active_metric_names:
+            ax.set_title("Secondary diagnostic; not used for active technical QC")
         ax.legend(frameon=False, loc="upper right")
         sns.despine(ax=ax)
 

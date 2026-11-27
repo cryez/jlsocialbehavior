@@ -31,6 +31,42 @@ class DishUseEvennessTests(unittest.TestCase):
         self.assertAlmostEqual(result.evenness[0], 0.5)
         self.assertEqual(result.visited_bin_count[0], 2)
         self.assertAlmostEqual(result.coverage_fraction[0], 0.5)
+        self.assertAlmostEqual(result.inaccessible_dish_proportion[0], 0.5)
+
+    def test_inaccessible_bins_use_inclusive_threshold_and_bin_centres(self):
+        xy = np.array([[[0.0, 0.0]], [[0.5, 0.0]]])
+
+        unvisited_only = analyze_dish_use(xy, 1.0, 3)
+        at_most_one = analyze_dish_use(
+            xy,
+            1.0,
+            3,
+            inaccessible_bin_max_samples=1,
+        )
+
+        self.assertAlmostEqual(
+            unvisited_only.inaccessible_dish_proportion[0],
+            7 / 9,
+        )
+        self.assertAlmostEqual(
+            unvisited_only.median_inaccessible_distance_to_center_mm[0],
+            np.hypot(2 / 3, 2 / 3),
+        )
+        self.assertAlmostEqual(at_most_one.inaccessible_dish_proportion[0], 1.0)
+        self.assertAlmostEqual(
+            at_most_one.median_inaccessible_distance_to_center_mm[0],
+            2 / 3,
+        )
+
+    def test_no_inaccessible_bins_use_dish_radius(self):
+        xy = np.array(
+            [[[-0.5, -0.5]], [[0.5, -0.5]], [[-0.5, 0.5]], [[0.5, 0.5]]]
+        )
+
+        result = analyze_dish_use(xy, 1.0, 2)
+
+        self.assertEqual(result.inaccessible_dish_proportion[0], 0.0)
+        self.assertEqual(result.median_inaccessible_distance_to_center_mm[0], 1.0)
 
     def test_out_of_dish_samples_do_not_change_distribution(self):
         baseline = np.array([[[-0.5, -0.5]], [[0.5, -0.5]]])
@@ -65,6 +101,10 @@ class DishUseEvennessTests(unittest.TestCase):
         self.assertTrue(np.isnan(result.evenness[0]))
         self.assertTrue(np.isnan(result.probability[0]).all())
         self.assertEqual(result.total_binned_frame_count[0], 0)
+        self.assertEqual(result.inaccessible_dish_proportion[0], 1.0)
+        self.assertTrue(
+            np.isfinite(result.median_inaccessible_distance_to_center_mm[0])
+        )
 
     def test_input_validation(self):
         valid_xy = np.zeros((2, 1, 2))
@@ -73,6 +113,9 @@ class DishUseEvennessTests(unittest.TestCase):
             (valid_xy, 0.0, 2),
             (valid_xy, 1.0, 1),
             (valid_xy, 1.0, 2.5),
+            (valid_xy, 1.0, 2, -1),
+            (valid_xy, 1.0, 2, 0.5),
+            (valid_xy, 1.0, 2, True),
         ]
         for arguments in invalid_calls:
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):

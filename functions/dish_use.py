@@ -41,6 +41,12 @@ class dishUseResult:
     coverage_fraction : ndarray of float, shape (F,)
         ``visited_bin_count / dish_bin_count``; dimensionless. Zero when no
         bins were visited, provided the grid has eligible bins.
+    inaccessible_dish_proportion : ndarray of float, shape (F,)
+        Fraction of eligible bins whose sampled-frame count is less than or
+        equal to ``inaccessible_bin_max_samples``.
+    median_inaccessible_distance_to_center_mm : ndarray of float, shape (F,)
+        Median distance from the dish centre of inaccessible bin centres, in
+        millimeters. Equals ``dish_radius_mm`` when no bins are inaccessible.
     total_binned_frame_count : ndarray of int, shape (F,)
         Total positions retained in eligible bins; zero for empty occupancy.
     valid_in_dish_samples : ndarray of int, shape (F,)
@@ -59,6 +65,8 @@ class dishUseResult:
     dish_bin_count: int
     visited_bin_count: np.ndarray
     coverage_fraction: np.ndarray
+    inaccessible_dish_proportion: np.ndarray
+    median_inaccessible_distance_to_center_mm: np.ndarray
     total_binned_frame_count: np.ndarray
     valid_in_dish_samples: np.ndarray
 
@@ -67,6 +75,7 @@ def analyze_dish_use(
     xy_mm,
     dish_radius_mm,
     grid_side_length,
+    inaccessible_bin_max_samples=0,
 ):
     """Calculate sampled-position occupancy and evenness on a common dish grid.
 
@@ -84,6 +93,9 @@ def analyze_dish_use(
         Number of equal-width cells per axis, at least two; booleans are rejected.
         This is a length in cells, not a physical length in millimeters.
         The square grid has ``grid_side_length ** 2`` bins before circular masking.
+    inaccessible_bin_max_samples : int, default 0
+        Inclusive nonnegative sampled-frame-count threshold. Eligible bins with
+        this many samples or fewer are classified as inaccessible.
 
     Returns
     -------
@@ -96,7 +108,8 @@ def analyze_dish_use(
     ------
     ValueError
         If the coordinate shape is not (samples, fish, 2), the radius is
-        nonpositive or nonfinite, or grid_side_length is not an integer of at least two.
+        nonpositive or nonfinite, grid_side_length is not an integer of at least
+        two, or inaccessible_bin_max_samples is not a nonnegative integer.
 
     Notes
     -----
@@ -116,6 +129,11 @@ def analyze_dish_use(
     With no retained positions, visited/total counts are zero, coverage is zero
     when eligible bins exist, and probability, evenness, and bias_index are NaN.
     Probability and evenness also remain undefined if K is at most one.
+
+    The inaccessible-dish proportion uses the same K-bin denominator. The
+    distance metric uses the radial distances of inaccessible bin centres. If
+    every eligible bin exceeds the threshold, the distance metric uses the dish
+    radius rather than an empty-set NaN.
 
     Examples
     --------
@@ -145,6 +163,13 @@ def analyze_dish_use(
     grid_side_length = int(grid_side_length)
     if grid_side_length < 2:
         raise ValueError("grid_side_length must be an integer of at least 2.")
+    if (
+        isinstance(inaccessible_bin_max_samples, (bool, np.bool_))
+        or not isinstance(inaccessible_bin_max_samples, Integral)
+        or inaccessible_bin_max_samples < 0
+    ):
+        raise ValueError("inaccessible_bin_max_samples must be a nonnegative integer.")
+    inaccessible_bin_max_samples = int(inaccessible_bin_max_samples)
 
     bin_edges = np.linspace(-dish_radius_mm, dish_radius_mm, grid_side_length + 1)
     centers = (bin_edges[:-1] + bin_edges[1:]) / 2
@@ -158,8 +183,13 @@ def analyze_dish_use(
     evenness = np.full(n_fish, np.nan, dtype=float)
     visited_bin_count = np.zeros(n_fish, dtype=int)
     coverage_fraction = np.full(n_fish, np.nan, dtype=float)
+    inaccessible_dish_proportion = np.full(n_fish, np.nan, dtype=float)
+    median_inaccessible_distance_to_center_mm = np.full(
+        n_fish, np.nan, dtype=float
+    )
     total_binned_frame_count = np.zeros(n_fish, dtype=int)
     valid_in_dish_samples = np.zeros(n_fish, dtype=int)
+    bin_distance_to_center_mm = np.hypot(grid_x, grid_y)
 
     for fish_index in range(n_fish):
         xy = xy_mm[:, fish_index, :]
@@ -185,6 +215,16 @@ def analyze_dish_use(
             coverage_fraction[fish_index] = (
                 visited_bin_count[fish_index] / dish_bin_count
             )
+            inaccessible = dish_mask & (occupancy <= inaccessible_bin_max_samples)
+            inaccessible_dish_proportion[fish_index] = (
+                int(inaccessible.sum()) / dish_bin_count
+            )
+            if inaccessible.any():
+                median_inaccessible_distance_to_center_mm[fish_index] = float(
+                    np.median(bin_distance_to_center_mm[inaccessible])
+                )
+            else:
+                median_inaccessible_distance_to_center_mm[fish_index] = dish_radius_mm
 
         if dish_bin_count <= 1 or total <= 0:
             continue
@@ -211,6 +251,10 @@ def analyze_dish_use(
         dish_bin_count=dish_bin_count,
         visited_bin_count=visited_bin_count,
         coverage_fraction=coverage_fraction,
+        inaccessible_dish_proportion=inaccessible_dish_proportion,
+        median_inaccessible_distance_to_center_mm=(
+            median_inaccessible_distance_to_center_mm
+        ),
         total_binned_frame_count=total_binned_frame_count,
         valid_in_dish_samples=valid_in_dish_samples,
     )
