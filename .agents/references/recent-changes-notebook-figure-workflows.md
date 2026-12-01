@@ -1,5 +1,26 @@
 # Recent Changes - Notebook Figure Workflows
 
+### 2026-12-01 - Add date-filtered metadata exclusion review
+
+- Added a second SI exclusion figure for experiments from 2026-06-01 inclusive, retaining the all-date review and using a distinct date-stamped PNG/PDF stem. Both sample and coverage rows are filtered; metadata exports and exclusion decisions are unchanged.
+- Rerun the final review section to refresh the figures. The cutoff is a local notebook setting and is not synchronized automatically with QC notebooks.
+- Validation: Parsed the notebook JSON and checked the source, inclusive cutoff boundary, and distinct output stem. Figure rendering and a full notebook rerun were unavailable because the Python launcher and NAS inputs were inaccessible in the sandbox.
+
+### 2026-11-30 - Clarify recording QC and metadata exclusions
+
+- Slice goal: Improve notebook navigation, comments, and small repeated operations while preserving current analysis and manual exclusions.
+- What changed: Added numbered analysis stages and documented local settings, optional tail checks, strict flags, cache/export switches, ffprobe fallback cost, failure behavior, exclusion provenance and genotype precedence, and all-date SI coverage/count semantics. Recording correlations reuse two family subsets instead of filtering six times. Metadata SI loading uses NumPy roster indexing; plotting precomputes experiment positions and excluded counts. Existing metadata-notebook additions and manual experiment IDs were preserved; no analysis code moved to external helpers.
+- Rerun implications: Refresh the cleared recording-family correlation and metadata SI outputs by rerunning those sections after setup. Output schemas, filenames, settings, caches, scientific definitions, and exclusion policy are unchanged.
+- Validation performed: Compiled both notebooks, preserved cell IDs, and confirmed executable changes are limited to the planned four notebook-local functions. Synthetic checks covered metadata preservation, source overlap/order, genotype overrides, empty subsets, identifier/schema failures, incomplete/no-F2 SI windows, plotting limits, and ffprobe success/fallback/failure. All 20 technical-trajectory-QC tests passed, including strict thresholds, active metrics, short reads and tail-window calculations. Both notebooks completed on NAS inputs with exports and cache writes disabled, using the current tail-checks-disabled setting. Recording QC loaded 1,116 samples in 33 experiments with no technical load errors; metadata retained all 1,435 rows (285 excluded, 1,032 included, 118 not applicable). Original/current real-data SI tables and changed figures matched exactly, and representative figures were visually inspected.
+- Performance evidence: Synthetic microbenchmarks on 1,116 samples/33 experiments measured family slicing at 0.98 to 0.33 ms, experiment-position lookup at 0.22 to 0.03 ms, and exclusion counting at 7.06 to 0.48 ms; roster indexing on 20,000 summary rows measured 1.09 to 0.04 ms. These isolate the changed operations and do not establish an overall notebook speedup. Current NAS validation runtimes were 89.2 seconds for recording QC and 12.5 seconds for metadata exclusions, without a baseline runtime comparison.
+
+### 2026-11-30 - Clarify QTL quality-control notebook
+
+- Slice goal: Make the fish-level QC workflow easier to follow while preserving its analysis and output contracts.
+- What changed: Reviewed and updated notebook explanations and code comments, corrected the occupancy percentile and disabled-plot descriptions, and reused family subsets across correlation panels.
+- Rerun implications: Rerun the notebook to refresh the cleared family-correlation output; existing trajectory caches and output schemas are unchanged.
+- Validation performed: Parsed all 33 cells, compiled all 19 code cells, confirmed unique cell IDs and matching code ASTs outside the optimized cell, and compared synthetic inputs to the original and optimized correlation panels. Ran the full notebook on NAS inputs with cache writes and exports disabled: all 1,116 expected samples loaded across 33 experiments, all trajectory metrics were available, and all cells completed.
+
 ### 2026-11-25 - Add experiment-level QTL QC summary statistics
 
 - Slice goal: Provide a compact experiment-level view of the distributions underlying every fish-level QTL QC metric.
