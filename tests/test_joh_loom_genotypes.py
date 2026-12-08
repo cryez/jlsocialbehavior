@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest import mock
 
@@ -23,6 +24,91 @@ def synthetic_animals(n_frames=250, episode="CLfull020R"):
 
 
 class LoomGenotypeTests(unittest.TestCase):
+    def test_cache_settings_reject_pre_november_version(self):
+        expected = {"schema_version": loom.LOOM_CACHE_SCHEMA_VERSION, "fps": 30}
+        path = mock.Mock()
+        path.open = mock.mock_open(read_data=json.dumps({**expected, "schema_version": 7}))
+        self.assertFalse(loom._cache_settings_match(path, expected))
+        path.open = mock.mock_open(read_data=json.dumps(expected))
+        self.assertTrue(loom._cache_settings_match(path, expected))
+
+    def test_november_loom_labels_use_trailing_size_and_preserve_episode(self):
+        labels = [
+            f"CLsemi150{side}{size:03d}"
+            for size in (1, 5, 10, 15, 20, 25, 30, 35)
+            for side in ("L", "R")
+        ]
+        animals = synthetic_animals(n_frames=len(labels))
+        animals["episode_embedded"] = labels
+        trials = loom.loom_trials(loom.embedded_stimulus_from_animal_file(animals))
+
+        self.assertEqual(trials["episode"].tolist(), labels)
+        self.assertEqual(trials["loom_max_size"].tolist(), [int(label[-3:]) for label in labels])
+        self.assertEqual(trials["side"].tolist(), [label[9] for label in labels])
+
+    def test_mixed_protocol_repeats_follow_recorded_order(self):
+        labels = ["CLsemi150R020", "CLsemi020L", "CLsemi020R", "CLsemi150R020"]
+        animals = synthetic_animals(n_frames=len(labels))
+        animals["episode_embedded"] = labels
+        trials = loom.add_condition_trial_index(
+            loom.loom_trials(loom.embedded_stimulus_from_animal_file(animals))
+        )
+
+        self.assertEqual(trials["episode"].tolist(), labels)
+        self.assertEqual(trials["loom_max_size"].tolist(), [20] * 4)
+        self.assertEqual(trials["condition_trial"].tolist(), [1, 1, 2, 3])
+
+    def test_malformed_sided_labels_are_not_recognized(self):
+        labels = ["CLsemi020Rextra", "CLsemi150R02", "CLsemi150R020extra", "CLsemi151R020", "CLfull150L020"]
+        animals = synthetic_animals(n_frames=len(labels))
+        animals["episode_embedded"] = labels
+        trials = loom.loom_trials(loom.embedded_stimulus_from_animal_file(animals))
+
+        self.assertTrue(trials["side"].eq("").all())
+
+    def test_old_and_november_protocols_produce_equivalent_analysis_tables(self):
+        # Include unsided pulses so equivalence covers all seven cache tables.
+        animals = synthetic_animals(n_frames=1600, episode="CLsemi030")
+        animals["stim_size_embedded"] = 0.0
+        animals.loc[150:170, "stim_size_embedded"] = 30.0
+        animals.loc[450:470, "stim_size_embedded"] = 30.0
+        animals.loc[800:1199, "episode_embedded"] = "CLsemi020L"
+        animals.loc[1200:, "episode_embedded"] = "CLsemi020R"
+        animals.loc[951:970, "stim_size_embedded"] = 20.0
+        animals.loc[1351:1370, "stim_size_embedded"] = 20.0
+        row = pd.Series({
+            "experiment": "synthetic", "experiment_index": 0,
+            "txt_path": "synthetic.txt", "animal_ids": [101, 102, 103, 104],
+            "animal_genotypes": {101: "hi", 102: "hi", 103: "lo", 104: "lo"},
+        })
+        settings = dict(
+            onset_in_block=150, pre_frames=50, post_frames=99,
+            baseline_frames=(100, 140), response_frames=(149, 180),
+            velocity_frame_start=0, velocity_frame_end=300, velocity_step_frames=30,
+            fps=30, units_per_mm=4.0, max_velocity_window_frames=120,
+        )
+        with mock.patch.object(loom, "load_animal_file", return_value=animals):
+            old_tables = loom._process_loom_experiment(row, **settings)
+        animals = animals.copy()
+        animals["episode_embedded"] = animals["episode_embedded"].replace({
+            "CLsemi020L": "CLsemi150L020", "CLsemi020R": "CLsemi150R020",
+        })
+        with mock.patch.object(loom, "load_animal_file", return_value=animals):
+            new_tables = loom._process_loom_experiment(row, **settings)
+
+        for name, old in old_tables.items():
+            with self.subTest(table=name):
+                new = new_tables[name].copy()
+                self.assertFalse(new.empty)
+                if "episode" in new:
+                    self.assertEqual(set(new["episode"].dropna()),
+                                     {"CLsemi030"} if name.startswith("unsided_")
+                                     else {"CLsemi150L020", "CLsemi150R020"})
+                    new["episode"] = new["episode"].replace({
+                        "CLsemi150L020": "CLsemi020L", "CLsemi150R020": "CLsemi020R",
+                    })
+                pd.testing.assert_frame_equal(old, new)
+
     def test_full_and_semi_loom_episodes_parse_equivalently(self):
         stimulus = pd.DataFrame(
             {

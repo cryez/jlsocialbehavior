@@ -1,5 +1,18 @@
 # Recent Changes - Notebook Figure Workflows
 
+### 2026-12-08 - Support November QTL loom episode IDs
+
+- Fixed `functions/joh_loom_helpers.py` to recognize complete `CLsemi150L/R###` labels alongside existing sided formats. Maximum size comes from the trailing digits, original episode IDs are retained, and processing filters the parsed side instead of applying a second recognition rule. Unsided parsing, analysis windows, repeat ordering, genotype handling, and all seven table schemas are unchanged.
+- Cache schema version 8 automatically rebuilds older cache sets in both Loom notebooks. Rerun setup/imports and the data-collection cell before plotting; no notebook code changes are required. November experiments now contribute both their sided looms and their unchanged unsided pulses.
+- Validation: All 18 loom-helper tests pass, covering every November size and side, malformed labels, mixed-format chronological repeats, version-7 cache invalidation, and exact equivalence across all seven synthetic old/new analysis tables. Each of the four November recordings produced all seven tables with 48 sided trials, five unsided pulses, and 35 fish, matching its protocol. The earlier `20261016_q37_Sel1B_s2` recording's seven tables matched the original helper; cache round trips passed with the existing CSV reader's blank/string/numeric inference accounted for. Five existing notebook plotting cells (sided response and maximum velocity, unsided response, unsided maximum velocity, and unsided pre/post velocity) rendered successfully; representative sided and unsided figures were visually inspected. All copied inputs, validation caches, runtime files, and previews remain under repository-local `tmp/loom_november_validation/`; production caches and notebook files were not modified.
+
+### 2026-12-01 - Standardize local notebook artifact paths
+
+- Updated all nine active notebooks to use `C:/Users/crodri19/larschpostdoc_analyses/selection_shoaling` as `ARTIFACT_ROOT`, with flat `processing/<workflow>/` and `results/<workflow>/` destinations. Workflow names: `selection`, `selection_history`, `qtl_mapping`, `qtl_quality_control`, `qtl_recording_qc`, `qtl_metadata_exclusions`, `dish_use`, `loom_selection`, and `loom_qtl`.
+- All notebook-configured caches now live directly in their workflow processing folder, including recording technical/tail caches. Split the two Loom cache locations. Updated QTL settings/summary readers, selection-result comparison, and metadata exclusion inputs to match their producers. Plot exports are PDF-only; inline displays and saved notebook outputs are preserved.
+- Rerun setup cells before subsequent processing/export cells. Copy desired existing artifacts manually or regenerate them; no migration or automatic NAS fallback was added. Raw inputs, analysis settings, cache keys, canonical filenames and helper-written size/video caches are unchanged. History and Loom currently have no active saved-figure export.
+- Validation: Compiled all 186 code cells through IPython transformation and confirmed unchanged cell structure, metadata and saved outputs. Checked flat paths, legacy trailing separators, producer/consumer wiring and directory creation under a repository-local test root. Synthetic CSV round trips and actual QC/metadata PDF export helpers passed, including disabled exports. Visually inspected a representative export preview. Full NAS-backed notebook reruns were not performed.
+
 ### 2026-12-01 - Add date-filtered metadata exclusion review
 
 - Added a second SI exclusion figure for experiments from 2026-06-01 inclusive, retaining the all-date review and using a distinct date-stamped PNG/PDF stem. Both sample and coverage rows are filtered; metadata exports and exclusion decisions are unchanged.

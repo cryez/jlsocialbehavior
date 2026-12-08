@@ -25,18 +25,18 @@ Use this file for tasks involving `Analyses/*.ipynb`, `legacy/DeprecatedAnalyses
 
 4. Looming animal-response analysis
    - Active entries: `Analyses/Selection/LoomAnalysisCR.ipynb`/`Analyses/QTLmapping/LoomAnalysis_QTL.ipynb` for metadata-selected multi-experiment cohorts. The single-recording `legacy/Analyses/old/LoomingAnimalResponseAnalysis.ipynb` is inactive.
-   - Input: a raw primary-2026 animal trajectory file with embedded stimulus columns; the notebook derives sided closed-loop trials from `CLfull###L/R` and `CLsemi###L/R`, while unsided `CLsemi###` blocks are split into trials at each positive-size pulse.
+   - Input: a raw primary-2026 animal trajectory file with embedded stimulus columns; the notebook derives sided closed-loop trials from `CLfull###L/R`, `CLsemi###L/R`, and November's `CLsemi150L/R###` labels. The new format's final three digits give the maximum size; original episode IDs are retained, and size/side conditions share chronological repeat indexing across formats. Unsided `CLsemi###` blocks are split into trials at each positive-size pulse.
    - Purpose: inspect trial-specific orientation, raw linear/angular velocity, trial timing, fish-level pre-loom mean and post-loom maximum velocity, actual rotated trajectories, legacy center-distance traces, and baseline/response escape metrics.
    - Legacy alignment: reusable extraction uses a fixed `epFrame=150` onset within each CL block, the legacy rotation convention, no L/R mirroring, and raw-coordinate baseline/response displacement metrics. The notebook owns the analysis settings and display composition; `functions/joh_loom_helpers.py` owns loading, trial parsing, extraction, and legacy metric semantics.
    - Multi-experiment semantics: `LoomAnalysisCR.ipynb` selects experiments dynamically from `MetaData_CR.xlsx`, reduces each recording before combining experiments, aligns repeats with a one-based condition-trial index, and treats experiments as equally weighted replicates. Its global plot switch selects either exact pooled-fish cache rows or experiment-level genotype summaries derived from `AllAn` animal IDs.
 
 ## Key outputs
 
-- Figure files in configured `output` locations.
+- Active plot exports are PDF-only in flat `results/<workflow>/` folders beneath the notebook's local `ARTIFACT_ROOT`; settings, summaries and notebook-configured caches use flat `processing/<workflow>/` folders. See `canonical-outputs.md` for names, cross-workflow readers and helper-cache exceptions. Existing files must be copied manually or regenerated.
 - Archived vector-field plots from `legacy/functions/vector_field_analysis.py`, including vector-field and attraction/thigmotaxis images.
 - Downstream tables loaded from `*_siSummary_epi*.csv`, `*MapData.npy`, and size files.
 - Loom notebook outputs are in-memory figures/tables; no canonical output file or summary-writer stage is registered for `LoomingAnimalResponseAnalysis.ipynb`.
-- `LoomAnalysisCR.ipynb` and `LoomAnalysis_QTL.ipynb` write seven notebook-specific per-experiment `csv.gz` cache tables: five sided tables plus unsided fish-level response and maximum-velocity tables. JSON settings sidecars validate each derived cache set; these are not canonical pipeline outputs.
+- `LoomAnalysisCR.ipynb` and `LoomAnalysis_QTL.ipynb` write seven notebook-specific per-experiment `csv.gz` cache tables: five sided tables plus unsided fish-level response and maximum-velocity tables. JSON settings sidecars validate each derived cache set; schema version 8 rebuilds older caches to include November-format looms without changing table schemas or analysis windows. These are not canonical pipeline outputs.
 
 ## Navigation notes
 

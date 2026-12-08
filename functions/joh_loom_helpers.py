@@ -11,9 +11,13 @@ import numpy as np
 import pandas as pd
 
 
-LOOM_CACHE_SCHEMA_VERSION = 7
+LOOM_CACHE_SCHEMA_VERSION = 8
 POOLED_GENOTYPE = "__pooled__"
-SUPPORTED_LOOM_EPISODE_PATTERN = re.compile(r"^CL(?:full|semi)(\d{3})([LR])")
+# November's CLsemi150L/R### labels encode size after the side, not in 150.
+SUPPORTED_LOOM_EPISODE_PATTERN = re.compile(
+    r"^(?:CL(?:full|semi)(?P<size>\d{3})(?P<side>[LR])"
+    r"|CLsemi150(?P<november_side>[LR])(?P<november_size>\d{3}))$"
+)
 UNSIDED_LOOM_EPISODE_PATTERN = re.compile(r"^CLsemi(\d{3})$")
 
 
@@ -117,9 +121,12 @@ def loom_trials(stimulus_df: pd.DataFrame) -> pd.DataFrame:
         positive_size = segment.loc[segment["stim_size"].gt(0)]
         onset_frame = int(positive_size["frame"].iloc[0]) if len(positive_size) else int(block_row.start_frame)
 
-        match = SUPPORTED_LOOM_EPISODE_PATTERN.match(block_row.episode)
-        loom_max_size = int(match.group(1)) if match else int(round(block_row.stim_size_max))
-        side = match.group(2) if match else ""
+        match = SUPPORTED_LOOM_EPISODE_PATTERN.fullmatch(block_row.episode)
+        loom_max_size = (
+            int(match.group("november_size") or match.group("size"))
+            if match else int(round(block_row.stim_size_max))
+        )
+        side = (match.group("november_side") or match.group("side")) if match else ""
 
         trials.append(
             {
@@ -1058,9 +1065,7 @@ def _process_loom_experiment(
             "no supported CLfull or CLsemi loom stimulus episodes were found."
         )
     # Existing notebook analyses intentionally receive only L/R-labelled looms.
-    trials = all_block_trials.loc[
-        all_block_trials["episode"].astype(str).str.fullmatch(SUPPORTED_LOOM_EPISODE_PATTERN)
-    ].copy()
+    trials = all_block_trials.loc[all_block_trials["side"].isin(["L", "R"])].copy()
     if trials.empty:
         raise _NoLoomStimulusEpisodesError(
             "no sided CLfull or CLsemi loom stimulus episodes were found."
