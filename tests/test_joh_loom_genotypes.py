@@ -469,13 +469,13 @@ class LoomGenotypeTests(unittest.TestCase):
             )
         )
 
-    def test_pre_velocity_window_must_be_a_positive_step_multiple(self):
+    def test_pre_velocity_window_must_contain_a_full_speed_window(self):
         animals = synthetic_animals()
         trials = loom.add_condition_trial_index(
             loom.loom_trials(loom.embedded_stimulus_from_animal_file(animals))
         )
 
-        for invalid_window in (0, 31):
+        for invalid_window in (0, 29, 31.5):
             with self.subTest(pre_window_frames=invalid_window), self.assertRaisesRegex(
                 ValueError, "pre_window_frames"
             ):

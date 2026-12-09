@@ -1,10 +1,46 @@
 # Recent Changes - Notebook Figure Workflows
 
+Record meaningful completed changes here.
+
+Keep introductory instructions directly under the title, followed by the template and then `## Changes`. Order dated entries newest first; insert new same-day entries before existing entries for that date. Preserve historical entry content and the relative order of existing same-day entries; complete entries may be moved to restore date order.
+
+## Template
+
+### YYYY-MM-DD - Short label
+
+- Slice goal:
+- Passes completed:
+- What changed:
+- Rerun implications:
+- Validation performed:
+
+## Changes
+
+### 2026-12-08 - Add QTL DNA extraction figures
+
+- Final rendered figures were visually inspected after label correction; the saved notebook validates with all four code cells executed and no error outputs. Coverage totals reconcile across 41 recordings (22 with measurements).
+- Added `DNAExtraction_QTL.ipynb` analysis cells and `functions/qtl_dna_extraction.py`. The first worksheet of Karine/Behavior's `MetaData_QTL_NEW_with_exclusions_DNA_081226_foranalysis_CR.xlsx` supplies primary `Nanodrop Conc(ng/ul)` values; all F2 dates and sequencing labels are retained, with no substitution from the secondary concentration column. Recording-local summary indices map through ordered `anNr` rosters to `QTLID`; repeated episode sizes must agree and nonpositive sizes remain missing.
+- The notebook displays coverage and zero-measurement experiments, individual concentrations by chronological recording with mean ± SD and the inclusive 3 ng/µL threshold, and pooled concentration versus size with a linear fit and Pearson r/p/n. Repository-local `results/dna_extraction_qtl/` holds two PDFs, all-F2 sample CSV, and per-experiment coverage/threshold CSV; network inputs and existing analysis artifacts are read only. Rerun the notebook from Settings to refresh all four exports.
+- Validation: all 10 targeted unittest cases passed, including cross-recording local-index reuse, episode deduplication, primary-only values, excluded/early fish, missing measurements/sizes, empty-experiment coverage, overlapping rosters, conflicting sizes, duplicate QTLIDs, and threshold equality. A clean-kernel NAS-backed notebook run confirmed 1,317 F2 rows, 678 measured fish, 678 positive-size pairs, no unmatched fish, concentration range 5.3–272.95 ng/µL, and no values below threshold (Pearson r = 0.386660, p = 1.33e-25). Initial sandbox NAS access was denied; the approved read-access rerun succeeded. Windows pipe encoding damaged Unicode plot labels during generation; corrected labels and regenerated figures. Jupyter debugger/event-loop and openpyxl validation-extension warnings were nonfatal; the workbook was never saved. Runtime files and figure previews are confined to repository-local `tmp/dna_extraction_validation/`.
+
+### 2026-12-08 - Filter loom analyses by tracking duration
+
+- Both Loom notebooks now filter sided tables at 210 minutes and unsided tables at 150 minutes by default, with editable settings. Durations use nonblank tracking rows and the notebook FPS; existing raw caches remain reusable.
+- Rerun settings and collection before plotting. The displayed duration table records each experiment's eligibility.
+- Performance correction: the initial filter reread every complete raw tracking file on every cache load. Both notebooks now pass their processing folder to reuse separate `_settings_frame_count.json` sidecars, validated against raw path, size and modification time. The first count reports progress; changing FPS or duration thresholds reuses frame counts without rebuilding analysis caches.
+- Minimal validation: synthetic boundary/filter checks across all seven tables, cache reuse with raw reads forbidden, changed-threshold reuse, source-change invalidation, and compilation of edited cells passed. No full notebook rerun or NAS timing was performed.
+
 ### 2026-12-08 - Support November QTL loom episode IDs
 
 - Fixed `functions/joh_loom_helpers.py` to recognize complete `CLsemi150L/R###` labels alongside existing sided formats. Maximum size comes from the trailing digits, original episode IDs are retained, and processing filters the parsed side instead of applying a second recognition rule. Unsided parsing, analysis windows, repeat ordering, genotype handling, and all seven table schemas are unchanged.
 - Cache schema version 8 automatically rebuilds older cache sets in both Loom notebooks. Rerun setup/imports and the data-collection cell before plotting; no notebook code changes are required. November experiments now contribute both their sided looms and their unchanged unsided pulses.
 - Validation: All 18 loom-helper tests pass, covering every November size and side, malformed labels, mixed-format chronological repeats, version-7 cache invalidation, and exact equivalence across all seven synthetic old/new analysis tables. Each of the four November recordings produced all seven tables with 48 sided trials, five unsided pulses, and 35 fish, matching its protocol. The earlier `20261016_q37_Sel1B_s2` recording's seven tables matched the original helper; cache round trips passed with the existing CSV reader's blank/string/numeric inference accounted for. Five existing notebook plotting cells (sided response and maximum velocity, unsided response, unsided maximum velocity, and unsided pre/post velocity) rendered successfully; representative sided and unsided figures were visually inspected. All copied inputs, validation caches, runtime files, and previews remain under repository-local `tmp/loom_november_validation/`; production caches and notebook files were not modified.
+
+### 2026-12-08 - Configurable sliding-window loom velocity
+
+- What changed: Both active loom notebooks expose `VELOCITY_WINDOW_SIZE_FRAMES=30`, `VELOCITY_SLIDE_STEP_FRAMES=10`, `VELOCITY_PRE_ONSET_SECONDS=2.0`, and `VELOCITY_POST_ONSET_SECONDS=4.0`. `functions.joh_loom_helpers` calculates endpoint-displacement speeds over full overlapping windows separately before/after onset, averages pre-loom windows, and takes the post-loom maximum per fish/trial. The new `velocity_duration_frames` helper rejects fractional frame durations rather than truncating them. Legacy distances, coarse velocity traces, downstream aggregation, and table schemas are preserved.
+- Cache/rerun implications: Schema version 9 and all four effective settings invalidate old per-experiment caches without changing filenames. Restart an existing notebook kernel to load the updated helper, rerun settings/data collection, then rerun downstream figures and ratios. No external recordings or caches were processed during implementation.
+- Validation performed: All 33 focused loom tests passed, including constant speed, bursts missed by fixed bins, period boundaries, onset-crossing exclusion, missing/non-finite data, custom window/stride/pre/post durations, cache invalidation, sided/unsided extraction, and notebook-control forwarding. Compiled all 29 code cells across both notebooks using IPython's cell transformer. Executed the existing QTL pre/post and ratio cells with eight synthetic fish and five pulses each, and visually inspected the two saved previews under repository-local `results/loom_velocity_validation/`.
 
 ### 2026-12-01 - Standardize local notebook artifact paths
 
@@ -110,6 +146,14 @@
 - Rerun implications: Rerun `QTLRecordingQC.ipynb` from Settings through the new tail section to populate the new tail cache and CSV/figure outputs. Existing fixed-window `technical_qc_*.npz` caches remain reusable.
 - Validation performed: Added synthetic window, short-read, cache, aggregation, deterioration, and plotting coverage; all 10 `test_technical_trajectory_qc` tests passed. Parsed and compiled all nine notebook code cells. The notebook's metadata probe returned duration, 30 FPS, and stored frame counts for all three local affected AVI examples. No NAS inputs, caches, CSVs, or figures were written.
 
+### 2026-11-12 - Detailed QTL QC outlier review
+
+- Slice goal: Add an ordered close-review section for fish already identified by the standard QTL QC outlier flag.
+- Passes completed: Centralized the six-metric absolute-zMAD outlier score on the in-memory QC table and added animal-size, zMAD-profile, and sampled-frame occupancy figures in one shared ascending-score order.
+- What changed: Section 11 reloads each outlier-containing experiment once, plots seven-column occupancy grids with a shared pooled 99th-percentile count scale, labels QTLID/score/compact QC flags, and retains placeholder panels for unavailable maps. The established metrics CSV schema and all flagging semantics remain unchanged; three new PNG/PDF figure stems are available through the existing save helper.
+- Rerun implications: Rerun the notebook through Section 11 to refresh the three outlier-review figures. Existing matching trajectory caches can be reused; no canonical pipeline output needs regeneration.
+- Validation performed: Parsed the notebook, confirmed 30 unique cell IDs, compiled all 17 code cells, smoke-rendered all three figures with ordered synthetic outliers including missing values, overlapping/fixed-cutoff flags, unavailable occupancy, and unused grid panels, verified one trajectory load per synthetic experiment and metric colors/order, and passed all six `tests.test_dish_use` tests with `unittest`. Real-data execution was not available because the UNC inputs and outputs were inaccessible in the sandbox.
+
 ### 2026-11-11 - Add total fish count to QTL QC summary
 
 - What changed: Added `Total number of fish` as the first data column in the final per-line QTL QC table, counting one experiment-fish row per fish per experiment. The summary compares row counts with distinct `QTLID` counts and warns with a report of IDs and experiment labels when they differ.
@@ -176,6 +220,20 @@
 - What changed: Updated QTL QC Markdown, comments, and docstrings to match current window selection/sampling, summary aggregation and provenance, cache-or-ROI loading, threshold modes and zero-MAD handling, coverage/missingness, robust family plots, SI correlations, overlays, and experiment-animal counts. Executable code, settings, plot labels, schemas, cell IDs, metadata, execution counts, and saved outputs are preserved.
 - Rerun implications: Documentation-only change; no analysis rerun is required. Existing local edits and historical log entries are preserved; NAS data, caches, and exports were not accessed or rewritten.
 - Validation performed: Parsed notebook JSON, compiled all 14 code cells with the repository's jlsocial interpreter, and confirmed before/after AST equality after removing docstrings. Checked unchanged notebook/cell metadata and saved outputs, unique IDs for all 27 cells, source-only byte replacements, and preserved log contents. No analysis cells were executed.
+
+### 2026-10-12 - Consolidate inactive workflows under legacy
+
+- Slice goal: retain seven active notebook entrypoints and consolidate inactive analyses and their exclusive dependencies in one archive.
+- What changed: relocated 149 files (35 notebooks, 112 Python files, and two assets) into `legacy/`, preserving original filenames and collection hierarchy. The original `Analyses/old/`, `Analyses/others/`, `DeprecatedAnalyses/`, `playground/`, `obsolete/`, and `temp/` collections are archived. Ten archive-exclusive helpers/models and standalone/operational scripts moved with their consumers. Seven archived files received only import-path updates, including qualification of the shared geometry import in the shape modules. Added archive package initializers, README, and an original/destination hash manifest. Archived SI slowdown tests run separately; `pytest.ini` restricts default discovery to active tests. Updated the user guide, historical README paths, neighborhood-map walkthrough, workflow routes, stage/symbol/output references, and repository-layout entrypoint.
+- Preservation: all seven active notebooks and 22 reachable implementation modules, their package initializers, and `scripts/sync_coding_doc.py` are byte-identical to the pre-move inventory. Notebook outputs, metadata, execution counts, source ordering, canonical output names/schemas, and prior QTL QC corrections are preserved. The other 142 relocated files are byte-identical; both edited archived notebooks retain all non-code content and only their helper imports change. Existing historical change-log entries are preserved.
+- Validation performed: inventoried imports transitively with ASTs; checked 149 source/destination hashes and every relocation; parsed all 42 notebook JSON documents; compiled 193 code cells across active and edited archived notebooks; ran isolated original-order local-import smoke checks for all seven active entrypoints and imported their full 22-module closure. All 19 active dish-use/loom tests and all three archived slowdown tests passed. Five archived reusable modules imported successfully; historical shape/spline/SVG imports require unavailable dependencies or Python 2 syntax, recorded in remaining-work-video-preprocessing-gui.md. Reviewed current documentation paths and staged protected-document diffs.
+- Rerun implications: active analysis reruns require no migration. Use `legacy/README.md` and `legacy/move-manifest.csv` for archived entrypoints and keep the repository root on the import path. Historical pickles may retain original module names. Real recording/NAS processing, GUI/ffmpeg execution, and historical figure reproduction were not run; no external data or caches were modified.
+
+### 2026-10-12 - Refresh user guide after source review
+
+- What changed: corrected the current QTL metadata configuration of `LoomAnalysisCR.ipynb`, documented the shoaling-QTL date cutoff and matched-fish `DeltaSI`, replaced the stale pass-only PDF entry with current delta figure names, expanded QC/dish-use defaults, and separated workflow prerequisites and cache controls in `USER_GUIDE.md`.
+- Validation performed: checked ten documented settings/output names against notebook code, verified both loom workbook configurations, confirmed removal of the stale output name, checked all local Markdown links, and reviewed the documentation diff for whitespace errors.
+- Rerun implications: documentation only; no analysis code, notebooks, generated outputs, or external data were changed. No analysis rerun is required.
 
 ### 2026-10-09 - Simplify QTL diameter naming and show full plot ranges
 
@@ -252,6 +310,30 @@
 - Rerun implications: No data-pipeline rerun is required; rerun the final summary cell after `qc_table` is available.
 - Validation performed: Parsed and compiled the notebook, then exercised the aggregation with overlapping flags, multiple lines, and a zero-outlier line in synthetic data.
 
+### 2026-09-27 - Unsided loom velocity family grid
+
+- Slice goal: Compare post-loom maximum velocity and valid post/pre velocity ratios between Sel1 and Sel3 without replacing the existing Section 5 figures.
+- Passes completed: Added a heading and 2-by-2 family grid after the existing unsided pre/post analysis in `Analyses/QTLmapping/LoomAnalysis_QTL.ipynb`.
+- What changed: The F2-only grid orders line sets by line and date, uses custom QTL line colors, shows median +/- normal-scaled MAD, annotates metric-specific counts, and overlays equally line-set-weighted family medians for both velocity metrics.
+- Rerun implications: No cache rebuild is required when the Section 5 source tables already exist; run the existing unsided maximum-velocity and pre/post cells before the new grid.
+- Validation performed: Parsed and compiled the notebook, checked unique cell IDs and placement, preserved existing plotting cells, and smoke-rendered representative data to verify row-shared axes, ordering, filtering, colors, counts, robust summaries, family medians, and the external legend.
+
+### 2026-09-25 - QTL post-loom family median panels
+
+- Slice goal: Add a robust Sel1/Sel3 comparison for fish-level post-loom maximum velocity without replacing the existing mean +/- SD plot.
+- Passes completed: Added a heading and shared-y two-panel cell immediately after the section 4 plot in `Analyses/QTLmapping/LoomAnalysis_QTL.ipynb`.
+- What changed: The new F2 view pools setup recordings by line set, orders line sets by line and date, uses the custom QTL line colors, summarizes fish with the median +/- normal-scaled MAD, annotates counts, and overlays the median of line-set medians for each family.
+- Rerun implications: No cache or extraction rerun required when `experiment_fish_max_velocity` is already available; run the existing section 4 cell before the new panel cell.
+- Validation performed: Parsed and compiled the notebook cell, preserved the original mean/SD cell and outputs, and rendered representative data to verify F2 filtering, setup pooling, order, custom colors, shared axes, MAD intervals, counts, and family medians.
+
+### 2026-09-25 - Unsided loom response family grid
+
+- Slice goal: Add a robust Sel1/Sel3 comparison for the first two unsided `CLsemi030` response metrics without replacing their existing plots.
+- Passes completed: Added a heading and a 2-by-2 family grid immediately after the original Section 5 response figure in `Analyses/QTLmapping/LoomAnalysis_QTL.ipynb`.
+- What changed: The F2-only grid orders line sets by line and date, uses the custom QTL line colors, summarizes fish with the median +/- normal-scaled MAD, annotates metric-specific counts, and overlays the median of line-set medians for each family and response metric.
+- Rerun implications: No cache or extraction rerun is required; run through the Section 4 family-median cell to define the shared metadata, palettes, and MAD helper, then run the original Section 5 response cell before the new grid.
+- Validation performed: Parsed and compiled the notebook, verified unique cell IDs and cell placement, preserved the original response cell, and smoke-rendered representative Sel1/Sel3 data to verify row-shared axes, ordering, colors, robust summaries, counts, family medians, and the external legend.
+
 ### 2026-09-24 - External QTL QC correlation legends
 
 - Slice goal: Keep correlation legends from covering data or statistics in the pooled and Sel1/Sel3 QC figures.
@@ -273,6 +355,30 @@
 - What changed: `QTLQualityControl.ipynb` retains its pooled correlation figure and adds a five-row, two-column Sel1/Sel3 grid with family-specific Pearson correlations, p-values, regression lines, complete-case counts, and metric-outlier overlays.
 - Rerun implications: No data-pipeline rerun is required; rerun Section 9 after `qc_table` is available to refresh both correlation figures and save `qtl_qc_si_correlations_by_selection_family` as PNG and PDF.
 - Validation performed: Parsed and compiled the notebook and smoke-rendered pooled and family-specific figures with synthetic Sel1/TLSel1/Sel3/TLSel3 data, including missing, outlier, insufficient-sample, and constant-variable cases.
+
+### 2026-09-23 - QTL selection-family plot panels
+
+- Slice goal: Separate the F2 cohort plot into directly comparable Sel1 and Sel3 panels.
+- Passes completed: Reworked the targeted `ShoalingQTLMappingAnalysis_2026.ipynb` plotting cell into a shared-y two-panel figure.
+- What changed: Each panel now orders cohorts by line and date, colors individual lines within family palettes, shows cohort mean +/- SD, annotates F2 counts, and overlays an equally cohort-weighted family mean; one combined line legend and both family-mean values appear at the right.
+- Rerun implications: No pipeline rerun required; rerun the edited notebook cell to refresh `shoalindex_hivslo.pdf` and its displayed output.
+- Validation performed: Parsed the notebook JSON, compiled the edited cell, and rendered representative synthetic Sel1/Sel3 data to verify two axes with identical `[-0.1, 0.6]` limits and the intended legend and average overlays.
+
+### 2026-09-23 - Delta SI selection-family plot panels
+
+- Slice goal: Add a separate F2 Delta SI comparison for Sel1 and Sel3 without replacing the existing Delta SI plot.
+- Passes completed: Added a heading and a new shared-y two-panel plotting cell immediately after the original Delta SI cell in `ShoalingQTLMappingAnalysis_2026.ipynb`.
+- What changed: The new figure orders cohorts by line and date, colors individual lines by family palette, shows cohort mean +/- SD and F2 counts, overlays equally cohort-weighted family means, and saves `shoalindelta_sel1_sel3.pdf`; the original plot and `shoalindelta_hivslo.pdf` remain unchanged.
+- Rerun implications: No pipeline rerun required; run the existing Delta SI cell to create `delta_data`, then run the new panel cell.
+- Validation performed: Parsed and compiled the new cell, confirmed adjacency and distinct output filenames, and rendered representative data with matching `[-0.15, 0.35]` y-limits.
+
+### 2026-09-23 - Line- and date-ordered QTL QC plots
+
+- Slice goal: Add line-grouped, chronological variants of every section 7 QC metric plot without changing the originals.
+- Passes completed: Added a new subsection and five-figure generation block to `Analyses/QTLmapping/QTLQualityControl.ipynb` before section 8, then split each added figure into shared-y Sel1 and Sel3 panels.
+- What changed: New figures sort experiments case-insensitively by line and then date, use the QTL mapping notebook's custom line colors, retain deterministic jitter and mean +/- SD, show metric outliers as hollow colored rings, and restrict zMAD lines to the matching family panel; outputs use `qtl_qc_<metric>_by_line_and_date` stems.
+- Rerun implications: No data-pipeline rerun required; rerun through section 7 to populate `qc_table` and `qc_reference`, then run the added cell.
+- Validation performed: Parsed the notebook, checked unique cell IDs and distinct output stems, compiled the added cell, rendered all five metrics from synthetic experiments, and visually inspected the custom palette, shared axes, outlier rings, and family-specific thresholds.
 
 ### 2026-09-17 - Restore missing QTL QC plotting sections
 
@@ -461,8 +567,6 @@
 - What changed: Added normalized `AllAn` genotype mapping, pooled plus per-genotype loom cache rows, dynamic genotype catalog/selection controls defaulting to hi/lo/F2, genotype-aware versions of all seven existing figure outputs, and descriptive maximum-speed and legacy-response summaries with experiment and fish counts. The cache schema is now version 2, so old pooled-only caches reprocess automatically.
 - Rerun implications: Rerun `Analyses/LoomAnalysisCR.ipynb` from metadata selection through processing; the first run rebuilds the four per-experiment loom caches, while later plot-switch changes reuse them.
 - Validation performed: Compiled the helper, parsed every notebook code cell, passed targeted metadata/extraction/cache-contract tests, and smoke-rendered all plot cells with synthetic pooled and three-genotype data in split and pooled modes. Live metadata and raw-data rendering were unavailable because the network share denied access in the agent environment.
-
-Append meaningful completed changes here.
 
 ### 2026-07-21 - Detail SI slowdown cluster bootstrap
 
@@ -907,6 +1011,14 @@ Append meaningful completed changes here.
 - Rerun implications: No pipeline rerun required; rerun the affected plot cells to refresh displayed outputs and saved PDFs.
 - Validation performed: Parsed the edited notebook as JSON and checked the progression source for `sem_si` aggregation and band references.
 
+### 2026-06-22 - 2h vs 4h single-pass processing
+
+- Slice goal: Avoid running the long processing stage twice in `Analyses/ShoalingSelection_2h_vs_4h_2026.ipynb`.
+- Passes completed: Changed the notebook to write one full-experiment processing settings CSV, run `experiment_set` only for `4h_all`, load the full summaries once, and derive the 2h window from `episode_number <= 24`.
+- What changed: Removed condition-specific processing tables and downstream duplicated summary loading while preserving the existing 2h vs 4h/all plotting interface.
+- Rerun implications: Full summaries may need one rerun in the `4h_all` processing folder; the 2h window is now an in-memory subset and does not need its own processing output.
+- Validation performed: Parsed the edited notebook as JSON, searched for stale condition-loop references, and compiled all 10 transformed notebook code cells with the `jlsocial` Python environment.
+
 ### 2026-06-19 - Active notebook path routing
 
 - Slice goal: Align notebook workflow routing with the current `Analyses/` notebook layout.
@@ -930,91 +1042,3 @@ Append meaningful completed changes here.
 - What changed: Updated `Analyses/ShoalingSelectionAnalysis_2025_slim_clean.ipynb` and `Analyses/ShoalingQTLMappingAnalysis_2026.ipynb` without changing notebook code cells.
 - Rerun implications: Markdown-only change; no analysis rerun required.
 - Validation performed: Parsed the three relevant notebooks and checked early heading outlines and code-cell counts.
-
-### 2026-06-22 - 2h vs 4h single-pass processing
-
-- Slice goal: Avoid running the long processing stage twice in `Analyses/ShoalingSelection_2h_vs_4h_2026.ipynb`.
-- Passes completed: Changed the notebook to write one full-experiment processing settings CSV, run `experiment_set` only for `4h_all`, load the full summaries once, and derive the 2h window from `episode_number <= 24`.
-- What changed: Removed condition-specific processing tables and downstream duplicated summary loading while preserving the existing 2h vs 4h/all plotting interface.
-- Rerun implications: Full summaries may need one rerun in the `4h_all` processing folder; the 2h window is now an in-memory subset and does not need its own processing output.
-- Validation performed: Parsed the edited notebook as JSON, searched for stale condition-loop references, and compiled all 10 transformed notebook code cells with the `jlsocial` Python environment.
-
-### 2026-09-23 - QTL selection-family plot panels
-
-- Slice goal: Separate the F2 cohort plot into directly comparable Sel1 and Sel3 panels.
-- Passes completed: Reworked the targeted `ShoalingQTLMappingAnalysis_2026.ipynb` plotting cell into a shared-y two-panel figure.
-- What changed: Each panel now orders cohorts by line and date, colors individual lines within family palettes, shows cohort mean +/- SD, annotates F2 counts, and overlays an equally cohort-weighted family mean; one combined line legend and both family-mean values appear at the right.
-- Rerun implications: No pipeline rerun required; rerun the edited notebook cell to refresh `shoalindex_hivslo.pdf` and its displayed output.
-- Validation performed: Parsed the notebook JSON, compiled the edited cell, and rendered representative synthetic Sel1/Sel3 data to verify two axes with identical `[-0.1, 0.6]` limits and the intended legend and average overlays.
-
-### 2026-09-23 - Delta SI selection-family plot panels
-
-- Slice goal: Add a separate F2 Delta SI comparison for Sel1 and Sel3 without replacing the existing Delta SI plot.
-- Passes completed: Added a heading and a new shared-y two-panel plotting cell immediately after the original Delta SI cell in `ShoalingQTLMappingAnalysis_2026.ipynb`.
-- What changed: The new figure orders cohorts by line and date, colors individual lines by family palette, shows cohort mean +/- SD and F2 counts, overlays equally cohort-weighted family means, and saves `shoalindelta_sel1_sel3.pdf`; the original plot and `shoalindelta_hivslo.pdf` remain unchanged.
-- Rerun implications: No pipeline rerun required; run the existing Delta SI cell to create `delta_data`, then run the new panel cell.
-- Validation performed: Parsed and compiled the new cell, confirmed adjacency and distinct output filenames, and rendered representative data with matching `[-0.15, 0.35]` y-limits.
-
-### 2026-09-23 - Line- and date-ordered QTL QC plots
-
-- Slice goal: Add line-grouped, chronological variants of every section 7 QC metric plot without changing the originals.
-- Passes completed: Added a new subsection and five-figure generation block to `Analyses/QTLmapping/QTLQualityControl.ipynb` before section 8, then split each added figure into shared-y Sel1 and Sel3 panels.
-- What changed: New figures sort experiments case-insensitively by line and then date, use the QTL mapping notebook's custom line colors, retain deterministic jitter and mean +/- SD, show metric outliers as hollow colored rings, and restrict zMAD lines to the matching family panel; outputs use `qtl_qc_<metric>_by_line_and_date` stems.
-- Rerun implications: No data-pipeline rerun required; rerun through section 7 to populate `qc_table` and `qc_reference`, then run the added cell.
-- Validation performed: Parsed the notebook, checked unique cell IDs and distinct output stems, compiled the added cell, rendered all five metrics from synthetic experiments, and visually inspected the custom palette, shared axes, outlier rings, and family-specific thresholds.
-
-### 2026-09-25 - QTL post-loom family median panels
-
-- Slice goal: Add a robust Sel1/Sel3 comparison for fish-level post-loom maximum velocity without replacing the existing mean +/- SD plot.
-- Passes completed: Added a heading and shared-y two-panel cell immediately after the section 4 plot in `Analyses/QTLmapping/LoomAnalysis_QTL.ipynb`.
-- What changed: The new F2 view pools setup recordings by line set, orders line sets by line and date, uses the custom QTL line colors, summarizes fish with the median +/- normal-scaled MAD, annotates counts, and overlays the median of line-set medians for each family.
-- Rerun implications: No cache or extraction rerun required when `experiment_fish_max_velocity` is already available; run the existing section 4 cell before the new panel cell.
-- Validation performed: Parsed and compiled the notebook cell, preserved the original mean/SD cell and outputs, and rendered representative data to verify F2 filtering, setup pooling, order, custom colors, shared axes, MAD intervals, counts, and family medians.
-
-### 2026-09-25 - Unsided loom response family grid
-
-- Slice goal: Add a robust Sel1/Sel3 comparison for the first two unsided `CLsemi030` response metrics without replacing their existing plots.
-- Passes completed: Added a heading and a 2-by-2 family grid immediately after the original Section 5 response figure in `Analyses/QTLmapping/LoomAnalysis_QTL.ipynb`.
-- What changed: The F2-only grid orders line sets by line and date, uses the custom QTL line colors, summarizes fish with the median +/- normal-scaled MAD, annotates metric-specific counts, and overlays the median of line-set medians for each family and response metric.
-- Rerun implications: No cache or extraction rerun is required; run through the Section 4 family-median cell to define the shared metadata, palettes, and MAD helper, then run the original Section 5 response cell before the new grid.
-- Validation performed: Parsed and compiled the notebook, verified unique cell IDs and cell placement, preserved the original response cell, and smoke-rendered representative Sel1/Sel3 data to verify row-shared axes, ordering, colors, robust summaries, counts, family medians, and the external legend.
-
-### 2026-09-27 - Unsided loom velocity family grid
-
-- Slice goal: Compare post-loom maximum velocity and valid post/pre velocity ratios between Sel1 and Sel3 without replacing the existing Section 5 figures.
-- Passes completed: Added a heading and 2-by-2 family grid after the existing unsided pre/post analysis in `Analyses/QTLmapping/LoomAnalysis_QTL.ipynb`.
-- What changed: The F2-only grid orders line sets by line and date, uses custom QTL line colors, shows median +/- normal-scaled MAD, annotates metric-specific counts, and overlays equally line-set-weighted family medians for both velocity metrics.
-- Rerun implications: No cache rebuild is required when the Section 5 source tables already exist; run the existing unsided maximum-velocity and pre/post cells before the new grid.
-- Validation performed: Parsed and compiled the notebook, checked unique cell IDs and placement, preserved existing plotting cells, and smoke-rendered representative data to verify row-shared axes, ordering, filtering, colors, counts, robust summaries, family medians, and the external legend.
-
-## Template
-
-### YYYY-MM-DD - Short label
-
-- Slice goal:
-- Passes completed:
-- What changed:
-- Rerun implications:
-- Validation performed:
-
-### 2026-10-12 - Consolidate inactive workflows under legacy
-
-- Slice goal: retain seven active notebook entrypoints and consolidate inactive analyses and their exclusive dependencies in one archive.
-- What changed: relocated 149 files (35 notebooks, 112 Python files, and two assets) into `legacy/`, preserving original filenames and collection hierarchy. The original `Analyses/old/`, `Analyses/others/`, `DeprecatedAnalyses/`, `playground/`, `obsolete/`, and `temp/` collections are archived. Ten archive-exclusive helpers/models and standalone/operational scripts moved with their consumers. Seven archived files received only import-path updates, including qualification of the shared geometry import in the shape modules. Added archive package initializers, README, and an original/destination hash manifest. Archived SI slowdown tests run separately; `pytest.ini` restricts default discovery to active tests. Updated the user guide, historical README paths, neighborhood-map walkthrough, workflow routes, stage/symbol/output references, and repository-layout entrypoint.
-- Preservation: all seven active notebooks and 22 reachable implementation modules, their package initializers, and `scripts/sync_coding_doc.py` are byte-identical to the pre-move inventory. Notebook outputs, metadata, execution counts, source ordering, canonical output names/schemas, and prior QTL QC corrections are preserved. The other 142 relocated files are byte-identical; both edited archived notebooks retain all non-code content and only their helper imports change. Existing historical change-log entries are preserved.
-- Validation performed: inventoried imports transitively with ASTs; checked 149 source/destination hashes and every relocation; parsed all 42 notebook JSON documents; compiled 193 code cells across active and edited archived notebooks; ran isolated original-order local-import smoke checks for all seven active entrypoints and imported their full 22-module closure. All 19 active dish-use/loom tests and all three archived slowdown tests passed. Five archived reusable modules imported successfully; historical shape/spline/SVG imports require unavailable dependencies or Python 2 syntax, recorded in remaining-work-video-preprocessing-gui.md. Reviewed current documentation paths and staged protected-document diffs.
-- Rerun implications: active analysis reruns require no migration. Use `legacy/README.md` and `legacy/move-manifest.csv` for archived entrypoints and keep the repository root on the import path. Historical pickles may retain original module names. Real recording/NAS processing, GUI/ffmpeg execution, and historical figure reproduction were not run; no external data or caches were modified.
-
-### 2026-10-12 - Refresh user guide after source review
-
-- What changed: corrected the current QTL metadata configuration of `LoomAnalysisCR.ipynb`, documented the shoaling-QTL date cutoff and matched-fish `DeltaSI`, replaced the stale pass-only PDF entry with current delta figure names, expanded QC/dish-use defaults, and separated workflow prerequisites and cache controls in `USER_GUIDE.md`.
-- Validation performed: checked ten documented settings/output names against notebook code, verified both loom workbook configurations, confirmed removal of the stale output name, checked all local Markdown links, and reviewed the documentation diff for whitespace errors.
-- Rerun implications: documentation only; no analysis code, notebooks, generated outputs, or external data were changed. No analysis rerun is required.
-
-### 2026-11-12 - Detailed QTL QC outlier review
-
-- Slice goal: Add an ordered close-review section for fish already identified by the standard QTL QC outlier flag.
-- Passes completed: Centralized the six-metric absolute-zMAD outlier score on the in-memory QC table and added animal-size, zMAD-profile, and sampled-frame occupancy figures in one shared ascending-score order.
-- What changed: Section 11 reloads each outlier-containing experiment once, plots seven-column occupancy grids with a shared pooled 99th-percentile count scale, labels QTLID/score/compact QC flags, and retains placeholder panels for unavailable maps. The established metrics CSV schema and all flagging semantics remain unchanged; three new PNG/PDF figure stems are available through the existing save helper.
-- Rerun implications: Rerun the notebook through Section 11 to refresh the three outlier-review figures. Existing matching trajectory caches can be reused; no canonical pipeline output needs regeneration.
-- Validation performed: Parsed the notebook, confirmed 30 unique cell IDs, compiled all 17 code cells, smoke-rendered all three figures with ordered synthetic outliers including missing values, overlapping/fixed-cutoff flags, unavailable occupancy, and unused grid panels, verified one trajectory load per synthetic experiment and metric colors/order, and passed all six `tests.test_dish_use` tests with `unittest`. Real-data execution was not available because the UNC inputs and outputs were inaccessible in the sandbox.

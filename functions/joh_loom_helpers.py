@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 
-LOOM_CACHE_SCHEMA_VERSION = 8
+LOOM_CACHE_SCHEMA_VERSION = 9
 POOLED_GENOTYPE = "__pooled__"
 # November's CLsemi150L/R### labels encode size after the side, not in 150.
 SUPPORTED_LOOM_EPISODE_PATTERN = re.compile(
@@ -65,6 +65,56 @@ def load_animal_file(path: str | Path, n_animals: int = 35) -> pd.DataFrame:
         names=animal_column_names(n_animals),
         na_values=["nan"],
     )
+
+
+def filter_loom_tables_by_duration(
+    experiments, tables, fps, min_unsided_minutes, min_tuning_minutes, processing_dir=None
+):
+    """Filter compact tables, optionally reusing source-validated frame counts."""
+    if not np.isfinite(fps) or fps <= 0:
+        raise ValueError("fps must be positive and finite.")
+    if any(not np.isfinite(value) or value < 0 for value in (min_unsided_minutes, min_tuning_minutes)):
+        raise ValueError("Duration thresholds must be nonnegative and finite.")
+    durations = experiments[["experiment", "txt_path"]].copy()
+    if processing_dir is not None:
+        Path(processing_dir).mkdir(parents=True, exist_ok=True)
+    frame_counts = []
+    for row in experiments.to_dict("records"):
+        path = Path(row["txt_path"])
+        stat = path.stat()
+        signature = {
+            "txt_path": str(path.resolve()),
+            "txt_size": stat.st_size,
+            "txt_mtime_ns": stat.st_mtime_ns,
+        }
+        cache_path = None
+        if processing_dir is not None:
+            settings_path = loom_cache_paths(pd.Series(row), processing_dir)["settings"]
+            cache_path = settings_path.with_name(settings_path.stem + "_frame_count.json")
+            try:
+                cached = json.loads(cache_path.read_text(encoding="utf-8"))
+                if cached.get("source") == signature and isinstance(cached.get("n_frames"), int):
+                    frame_counts.append(cached["n_frames"])
+                    continue
+            except (OSError, ValueError):
+                pass
+        print(f"Counting tracking frames {len(frame_counts) + 1}/{len(experiments)}: "
+              f"{row['experiment']} (one-time scan per raw-file version)", flush=True)
+        with open(path, "rb") as stream:
+            n_frames = sum(bool(line.strip()) for line in stream)
+        frame_counts.append(n_frames)
+        if cache_path is not None:
+            cache_path.write_text(json.dumps({"source": signature, "n_frames": n_frames}), encoding="utf-8")
+
+    durations["duration_minutes"] = np.asarray(frame_counts) / (fps * 60)
+    durations["include_unsided"] = durations["duration_minutes"] >= min_unsided_minutes
+    durations["include_tuning"] = durations["duration_minutes"] >= min_tuning_minutes
+    filtered = {}
+    for name, table in tables.items():
+        eligibility = "include_unsided" if name.startswith("unsided_") else "include_tuning"
+        eligible = durations.loc[durations[eligibility], "experiment"]
+        filtered[name] = table.loc[table["experiment"].isin(eligible)].copy()
+    return filtered, durations
 
 
 def embedded_stimulus_from_animal_file(animal_df: pd.DataFrame) -> pd.DataFrame:
@@ -704,18 +754,60 @@ def extract_trial_velocity_summary(
     return pd.DataFrame(rows)
 
 
+def velocity_duration_frames(seconds: float, fps: float) -> int:
+    """Convert an editable velocity duration to whole frames without truncation."""
+    if not np.isfinite(seconds) or seconds <= 0 or not np.isfinite(fps) or fps <= 0:
+        raise ValueError("Velocity duration and fps must be finite and positive.")
+    frames = seconds * fps
+    if (
+        not np.isfinite(frames)
+        or round(frames) < 1
+        or not np.isclose(frames, round(frames), rtol=0, atol=1e-9)
+    ):
+        raise ValueError("Velocity duration must resolve to a whole number of frames.")
+    return int(round(frames))
+
+
+def _velocity_window_offsets(window_frames, pre_window_frames, window_size_frames, step_frames):
+    """Return window endpoints on separate pre/post grids, excluding onset crossings."""
+    settings = {
+        "window_size_frames": window_size_frames,
+        "step_frames": step_frames,
+        "window_frames": window_frames,
+    }
+    if pre_window_frames is not None:
+        settings["pre_window_frames"] = pre_window_frames
+    for name, value in settings.items():
+        if (
+            isinstance(value, (bool, np.bool_))
+            or not isinstance(value, (int, np.integer))
+            or value <= 0
+        ):
+            raise ValueError(f"{name} must be a positive integer.")
+    for name in ("window_frames", "pre_window_frames"):
+        if name in settings and settings[name] < window_size_frames:
+            raise ValueError(f"{name} must contain at least one full window_size_frames window.")
+    post = np.arange(0, window_frames - window_size_frames + 1, step_frames) + window_size_frames
+    pre = (
+        np.arange(-pre_window_frames, -window_size_frames + 1, step_frames) + window_size_frames
+        if pre_window_frames is not None else None
+    )
+    return post, pre
+
+
 def trial_max_velocity_summary(
     animal_df: pd.DataFrame,
     trials_df: pd.DataFrame,
     onset_in_block: int = 150,
     window_frames: int = 120,
-    step_frames: int = 30,
+    step_frames: int = 10,
     fps: float = 30,
     units_per_mm: float = 4.0,
     n_animals: int = 35,
     animal_genotypes=None,
+    window_size_frames: int = 30,
 ) -> pd.DataFrame:
-    """Compute post-loom maximum speed across all fish and optionally by genotype."""
+    """Summarize post-onset maxima; step_frames is stride, window_size_frames is duration."""
     trial_summary, _ = _trial_max_velocity_tables(
         animal_df,
         trials_df,
@@ -726,6 +818,7 @@ def trial_max_velocity_summary(
         units_per_mm=units_per_mm,
         n_animals=n_animals,
         animal_genotypes=animal_genotypes,
+        window_size_frames=window_size_frames,
     )
     return trial_summary
 
@@ -736,31 +829,28 @@ def _trial_max_velocity_tables(
     onset_in_block: int = 150,
     window_frames: int = 120,
     pre_window_frames: int | None = None,
-    step_frames: int = 30,
+    step_frames: int = 10,
     fps: float = 30,
     units_per_mm: float = 4.0,
     n_animals: int = 35,
     animal_genotypes=None,
+    window_size_frames: int = 30,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Return trial summaries plus pre-mean and post-maximum speeds per fish."""
-    if window_frames <= 0 or step_frames <= 0 or window_frames % step_frames:
-        raise ValueError("window_frames must be a positive multiple of step_frames.")
-    if pre_window_frames is not None and (
-        pre_window_frames <= 0 or pre_window_frames % step_frames
-    ):
-        raise ValueError("pre_window_frames must be a positive multiple of step_frames.")
-    if fps <= 0 or units_per_mm <= 0:
-        raise ValueError("fps and units_per_mm must be positive.")
+    """Reduce overlapping endpoint-displacement speeds before and after onset.
+
+    window_frames and pre_window_frames are analysis durations. Each speed spans
+    window_size_frames frame intervals; step_frames advances the window starts.
+    Only full windows on each period's regular start grid contribute.
+    """
+    post_sample_offsets, pre_sample_offsets = _velocity_window_offsets(
+        window_frames, pre_window_frames, window_size_frames, step_frames
+    )
+    if not np.isfinite(fps) or fps <= 0 or not np.isfinite(units_per_mm) or units_per_mm <= 0:
+        raise ValueError("fps and units_per_mm must be finite and positive.")
 
     x, y, _ = animal_arrays(animal_df, n_animals=n_animals)
     genotype_groups = _genotype_index_groups(animal_genotypes, n_animals)
-    seconds = step_frames / fps
-    post_sample_offsets = np.arange(step_frames, window_frames + 1, step_frames)
-    pre_sample_offsets = (
-        np.arange(-pre_window_frames + step_frames, 1, step_frames)
-        if pre_window_frames is not None
-        else None
-    )
+    seconds = window_size_frames / fps
     rows = []
     fish_rows = []
     trials = _condition_indexed_trials(trials_df)
@@ -772,22 +862,20 @@ def _trial_max_velocity_tables(
             onset + pre_sample_offsets if pre_sample_offsets is not None else None
         )
         if (
-            (pre_window_frames is not None and onset - pre_window_frames < 0)
-            or post_sample_frames[-1] >= len(animal_df)
-            or post_sample_frames[-1] > int(trial_row.block_end_frame)
+            onset < 0
+            or (pre_window_frames is not None and onset - pre_window_frames < 0)
+            or onset + window_frames >= len(animal_df)
+            or onset + window_frames > int(trial_row.block_end_frame)
         ):
             continue
 
-        post_speed_windows = []
-        for current in post_sample_frames:
-            previous = int(current - step_frames)
-            current = int(current)
-            post_speed_windows.append(
-                np.hypot(x[current] - x[previous], y[current] - y[previous])
-                / units_per_mm
-                / seconds
-            )
-        post_speed_stack = np.vstack(post_speed_windows)
+        # Non-finite endpoints invalidate just their windows, including inf - inf.
+        with np.errstate(invalid="ignore"):
+            post_speed_stack = np.hypot(
+                x[post_sample_frames] - x[post_sample_frames - window_size_frames],
+                y[post_sample_frames] - y[post_sample_frames - window_size_frames],
+            ) / units_per_mm / seconds
+        post_speed_stack = np.where(np.isfinite(post_speed_stack), post_speed_stack, np.nan)
         valid_fish = np.isfinite(post_speed_stack).any(axis=0)
         fish_max = np.full(n_animals, np.nan)
         if valid_fish.any():
@@ -795,16 +883,12 @@ def _trial_max_velocity_tables(
 
         fish_pre_mean = np.full(n_animals, np.nan)
         if pre_sample_frames is not None:
-            pre_speed_windows = []
-            for current in pre_sample_frames:
-                previous = int(current - step_frames)
-                current = int(current)
-                pre_speed_windows.append(
-                    np.hypot(x[current] - x[previous], y[current] - y[previous])
-                    / units_per_mm
-                    / seconds
-                )
-            pre_speed_stack = np.vstack(pre_speed_windows)
+            with np.errstate(invalid="ignore"):
+                pre_speed_stack = np.hypot(
+                    x[pre_sample_frames] - x[pre_sample_frames - window_size_frames],
+                    y[pre_sample_frames] - y[pre_sample_frames - window_size_frames],
+                ) / units_per_mm / seconds
+            pre_speed_stack = np.where(np.isfinite(pre_speed_stack), pre_speed_stack, np.nan)
             valid_pre_fish = np.isfinite(pre_speed_stack).any(axis=0)
             if valid_pre_fish.any():
                 fish_pre_mean[valid_pre_fish] = np.nanmean(
@@ -837,7 +921,9 @@ def _trial_max_velocity_tables(
             rows.append(
                 {
                     **base_row,
-                    "trial_median_max_linear_velocity_mm_s": float(np.nanmedian(fish_max)),
+                    "trial_median_max_linear_velocity_mm_s": (
+                        float(np.nanmedian(fish_max)) if valid_fish.any() else np.nan
+                    ),
                     "n_fish": int(np.isfinite(fish_max).sum()),
                 }
             )
@@ -848,7 +934,9 @@ def _trial_max_velocity_tables(
                 {
                     **base_row,
                     "genotype": genotype,
-                    "trial_median_max_linear_velocity_mm_s": float(np.nanmedian(group_max)),
+                    "trial_median_max_linear_velocity_mm_s": (
+                        float(np.nanmedian(group_max)) if np.isfinite(group_max).any() else np.nan
+                    ),
                     "n_fish": int(np.isfinite(group_max).sum()),
                 }
             )
@@ -885,11 +973,20 @@ def collect_or_load_loom_analysis_data(
     fps: float = 30,
     units_per_mm: float = 4.0,
     max_velocity_window_frames: int = 120,
-    pre_velocity_window_frames: int = 120,
+    pre_velocity_window_frames: int = 60,
+    max_velocity_step_frames: int = 10,
+    max_velocity_window_size_frames: int = 30,
 ) -> dict[str, pd.DataFrame]:
     """Load cached compact loom tables or derive them one experiment at a time."""
     if experiments.empty:
         raise ValueError("No loom experiments were supplied.")
+    # Validate before cache lookup so invalid settings cannot be truncated into a cache hit.
+    _velocity_window_offsets(
+        max_velocity_window_frames, pre_velocity_window_frames,
+        max_velocity_window_size_frames, max_velocity_step_frames,
+    )
+    if not np.isfinite(fps) or fps <= 0 or not np.isfinite(units_per_mm) or units_per_mm <= 0:
+        raise ValueError("fps and units_per_mm must be finite and positive.")
     processing_dir = Path(processing_dir)
     processing_dir.mkdir(parents=True, exist_ok=True)
     table_names = (
@@ -938,6 +1035,8 @@ def collect_or_load_loom_analysis_data(
             units_per_mm,
             max_velocity_window_frames,
             pre_velocity_window_frames,
+            max_velocity_step_frames,
+            max_velocity_window_size_frames,
         )
         cache_ready = all(cache_paths[name].exists() for name in table_names)
         cache_matches = cache_ready and _cache_settings_match(cache_paths["settings"], settings)
@@ -967,6 +1066,8 @@ def collect_or_load_loom_analysis_data(
                     units_per_mm,
                     max_velocity_window_frames,
                     pre_velocity_window_frames,
+                    max_velocity_step_frames,
+                    max_velocity_window_size_frames,
                 )
             except _NoLoomStimulusEpisodesError as error:
                 warnings.warn(
@@ -1050,7 +1151,9 @@ def _process_loom_experiment(
     fps,
     units_per_mm,
     max_velocity_window_frames,
-    pre_velocity_window_frames=120,
+    pre_velocity_window_frames=60,
+    max_velocity_step_frames=10,
+    max_velocity_window_size_frames=30,
 ):
     experiment = str(row.get("experiment", row.get("folder", "experiment")))
     experiment_index = int(row.get("experiment_index", 0))
@@ -1190,7 +1293,8 @@ def _process_loom_experiment(
         onset_in_block=onset_in_block,
         window_frames=max_velocity_window_frames,
         pre_window_frames=pre_velocity_window_frames,
-        step_frames=velocity_step_frames,
+        step_frames=max_velocity_step_frames,
+        window_size_frames=max_velocity_window_size_frames,
         fps=fps,
         units_per_mm=units_per_mm,
         n_animals=n_animals,
@@ -1256,7 +1360,8 @@ def _process_loom_experiment(
             onset_in_block=onset_in_block,
             window_frames=max_velocity_window_frames,
             pre_window_frames=pre_velocity_window_frames,
-            step_frames=velocity_step_frames,
+            step_frames=max_velocity_step_frames,
+            window_size_frames=max_velocity_window_size_frames,
             fps=fps,
             units_per_mm=units_per_mm,
             n_animals=n_animals,
@@ -1309,6 +1414,8 @@ def _loom_cache_settings(
     units_per_mm,
     max_velocity_window_frames,
     pre_velocity_window_frames,
+    max_velocity_step_frames=10,
+    max_velocity_window_size_frames=30,
 ):
     stat = txt_path.stat()
     return {
@@ -1331,6 +1438,8 @@ def _loom_cache_settings(
         "units_per_mm": float(units_per_mm),
         "max_velocity_window_frames": int(max_velocity_window_frames),
         "pre_velocity_window_frames": int(pre_velocity_window_frames),
+        "max_velocity_step_frames": int(max_velocity_step_frames),
+        "max_velocity_window_size_frames": int(max_velocity_window_size_frames),
     }
 
 

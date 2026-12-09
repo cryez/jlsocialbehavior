@@ -12,9 +12,10 @@ Use this reference for active/legacy classification, file movement, or restoring
 - `Analyses/QTLmapping/QTLRecordingQC.ipynb`
 - `Analyses/QTLmapping/QTLMetadataExclusions.ipynb`
 - `Analyses/QTLmapping/LoomAnalysis_QTL.ipynb`
+- `Analyses/QTLmapping/DNAExtraction_QTL.ipynb`
 - `Analyses/Dish-useAnalysis.ipynb`
 
-These entrypoints reach 22 implementation modules in `functions/` and `models/`, excluding package initializers. Indirect video, ROI, background, camera-correction, image-processing, and animal-size imports are active dependencies. Keep shared import paths stable.
+These entrypoints reach 23 implementation modules in `functions/` and `models/`, excluding package initializers. Indirect video, ROI, background, camera-correction, image-processing, and animal-size imports are active dependencies. Keep shared import paths stable.
 
 `scripts/sync_coding_doc.py` is repository maintenance tooling. Active tests live in `tests/`; use `python -B -m unittest discover -s tests -v`. `pytest.ini` restricts default pytest discovery to that directory.
 

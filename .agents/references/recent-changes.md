@@ -1,8 +1,15 @@
 # Recent Changes Index
 
-Purpose: route agents to the correct append-only change log for meaningful completed work.
+Purpose: route agents to the correct change log for meaningful completed work.
 
 Use a workflow-specific log when a change affects behavior, public workflow semantics, canonical outputs, validation expectations, ownership boundaries, or future rerun/debugging decisions.
+
+## Log layout and ordering
+
+- Structure each workflow log as: title, introductory instructions, `## Template`, then dated entries under `## Changes`. Keep the introduction directly under the title and the template immediately after it.
+- Keep dated entries in every recent-changes file, including this index, in descending date order (newest first). Insert new same-day entries before existing entries for that date.
+- Preserve historical entry headings, dates, and contents, and the relative order of existing same-day entries. Complete entries may be moved to restore date order; preserving history does not require appending at the end of the file.
+- This index retains its routing sections and dated history; it does not need a workflow template.
 
 ## Logs
 

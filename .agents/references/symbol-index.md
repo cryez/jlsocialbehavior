@@ -23,6 +23,7 @@ Use this file when choosing the narrowest code owner before editing.
 
 ## Functions
 
+- `functions.qtl_dna_extraction.load_qtl_dna_samples`, `summarize_qtl_dna`: read-only first-sheet primary Nanodrop loading, roster-to-global-QTLID size matching, and per-recording coverage/threshold summaries for `DNAExtraction_QTL.ipynb`; retain all F2 dates and sequencing labels.
 - `functions.dish_use.analyze_dish_use`: fixed expected-dish sampled-frame count grids, probability distributions, normalized Shannon evenness, coverage, and thresholded inaccessible-bin diagnostics from centered trajectories; takes `xy_mm`, `dish_radius_mm`, `grid_side_length` (cells per axis), and optional `inaccessible_bin_max_samples` (default 0). Returns `dishUseResult` with bin counts plus per-fish inaccessible-dish proportion and median inaccessible-bin distance; used by dish-use analysis and QTL QC. Replaces the removed arena-use API.
 - `functions.technical_trajectory_qc`: full-frame and tail-window missing-position, outside-dish, and implausible-jump counts/fractions; owns full-frame nonzero jump-size summaries, technical-QC cache keys, per-fish and experiment-bin aggregation, deterioration summaries, and technical-QC/jump-size plots used by `Analyses/QTLmapping/QTLRecordingQC.ipynb`.
 - `functions.notebookHelper.readExperiment`: notebook-facing experiment loading helper.
@@ -32,8 +33,9 @@ Use this file when choosing the narrowest code owner before editing.
 - `functions.joh_loom_helpers.extract_loom_snippets`, `extract_legacy_loom_snippets`, `legacy_loom_response_metrics`: loom-window extraction, legacy coordinate alignment, and raw baseline/response escape metrics.
 - `functions.joh_loom_helpers.select_loom_experiments`: metadata-driven selection of raw shoaling loom experiments using date mode, line, genotype, lineSet, and folder filters.
 - `functions.joh_loom_helpers.normalize_genotype`, `loom_genotype_catalog`, `resolve_requested_genotypes`: normalized loom-genotype metadata and user-selection helpers.
-- `functions.joh_loom_helpers.extract_trial_velocity_summary`, `trial_max_velocity_summary`: condition-trial-aligned velocity traces plus per-fish pre-loom mean and post-loom maximum-speed summaries.
-- `functions.joh_loom_helpers.collect_or_load_loom_analysis_data`, `summarize_across_experiments`: per-experiment loom cache orchestration, including the editable pre-loom velocity window, and equal-experiment aggregation for the multi-experiment loom notebooks.
+- `functions.joh_loom_helpers.extract_trial_velocity_summary`, `trial_max_velocity_summary`: condition-trial-aligned coarse velocity traces and sliding-window post-loom maximum-speed summaries. Maximum-speed helpers use `window_size_frames` for displacement duration and `step_frames` for slide stride (defaults 30 and 10).
+- `functions.joh_loom_helpers.velocity_duration_frames`: validates notebook-editable velocity durations in seconds and converts them to whole frame counts without truncation.
+- `functions.joh_loom_helpers.collect_or_load_loom_analysis_data`, `summarize_across_experiments`: per-experiment loom cache orchestration and equal-experiment aggregation. Sliding velocity settings are `max_velocity_window_size_frames`, `max_velocity_step_frames`, `pre_velocity_window_frames`, and `max_velocity_window_frames` (post-onset duration); coarse `velocity_step_frames` remains independent.
 - `functions.video_functions.get_pixel_scaling`: video/ROI-derived scale owner.
 - `functions.video_functions.extract_frames_ffmpeg`: ffmpeg frame extraction owner.
 - `functions.video_functions.getAnimalLength`, `getAnimalSize`: animal size from frame/video owner.

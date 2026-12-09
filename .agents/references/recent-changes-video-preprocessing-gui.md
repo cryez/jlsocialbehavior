@@ -1,6 +1,8 @@
 # Recent Changes - Video Preprocessing And GUI
 
-Append meaningful completed changes here.
+Record meaningful completed changes here.
+
+Keep introductory instructions directly under the title, followed by the template and then `## Changes`. Order dated entries newest first; insert new same-day entries before existing entries for that date. Preserve historical entry content and the relative order of existing same-day entries; complete entries may be moved to restore date order.
 
 ## Template
 
@@ -11,6 +13,8 @@ Append meaningful completed changes here.
 - What changed:
 - Rerun implications:
 - Validation performed:
+
+## Changes
 
 ### 2026-10-19 - Force animal-size cache regeneration
 

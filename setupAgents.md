@@ -303,7 +303,11 @@ Create:
 
 The recent-changes index file should say which workflow change log to open. The remaining-work index file should say which workflow tracker to open.
 
-Each workflow recent-changes log should include an append-only template for completed meaningful work, such as:
+Each workflow recent-changes log should use this layout: title, introductory instructions directly under the title, `## Template` immediately after the introduction, then dated entries under `## Changes`.
+
+Keep dated entries in every recent-changes file, including the index, in descending date order (newest first). Insert new same-day entries before existing entries for that date. Preserve historical entry headings, dates, and contents, and the relative order of existing same-day entries. Complete entries may be moved to restore date order; preserving history does not require appending at the end of the file. State these rules in the recent-changes index, which retains its routing sections and dated history without a workflow template.
+
+The template should cover completed meaningful work, such as:
 
 - date and short label
 - slice goal
@@ -410,7 +414,7 @@ Encode the following operating rules into the workflow:
 - if public behavior changes, update the relevant reference doc
 - if public function surface changes, update `symbol-index.md`
 - if stage/output ownership changes, update the stage map and `current-state.md`
-- append the workflow-specific recent-changes log for every meaningful change, including completed work
+- record every meaningful completed change in the workflow-specific recent-changes log using the prescribed title/introduction/template/changes layout and newest-first date order; place new same-day entries before existing entries for that date and preserve historical content and existing same-day order
 - if meaningful work stops with remaining breakage or follow-up work, update the workflow-specific remaining-work tracker instead of burying unresolved work in the change log
 - when tracked remaining work is resolved, mark it resolved in the remaining-work tracker and log the completed fix in recent-changes
 - if baseline coding guidance changes, regenerate `coding.md` and keep `AGENTS.md` startup order aligned
