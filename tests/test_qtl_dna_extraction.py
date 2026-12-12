@@ -6,7 +6,9 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
-from functions.qtl_dna_extraction import load_qtl_dna_samples, summarize_qtl_dna
+from functions.qtl_dna_extraction import (
+    YIELD_COLUMN, load_qtl_dna_samples, summarize_qtl_dna, summarize_qtl_dna_yield,
+)
 
 
 class QtlDnaExtractionTests(unittest.TestCase):
@@ -32,6 +34,7 @@ class QtlDnaExtractionTests(unittest.TestCase):
             'status_sequencing': ['excluded', 'included', 'included', 'included', 'na'],
             'Nanodrop Conc(ng/ul)': [3.0, 'N/A', 0.0, 8.0, 99.0],
             'Nanodrop Conc(ng/ul).1': [100.0] * 5,
+            YIELD_COLUMN: [0.03, 0.06, 0.0, 'N/A', 99.0],
         })
         self.write_summary('a', [5.0, 6.0, 5.0, 6.0])
         self.write_summary('b', [7.0, 8.0, 7.0, 8.0])
@@ -73,6 +76,42 @@ class QtlDnaExtractionTests(unittest.TestCase):
         summary = summarize_qtl_dna(self.load()).set_index('expNr')
         self.assertEqual(summary.loc[1, 'n_measured'], 0)
         self.assertTrue(np.isnan(summary.loc[1, 'percent_meets_threshold']))
+
+    def test_yield_conversion_and_independent_coverage(self):
+        samples = self.load()
+        values = samples.set_index('QTLID')['dna_yield_ng']
+        self.assertEqual(values.loc['Q1_A1'], 30)
+        self.assertEqual(values.loc['Q1_A2'], 60)
+        self.assertEqual(values.loc['Q2_A1'], 0)
+        self.assertTrue(np.isnan(values.loc['Q2_A2']))
+        summary = summarize_qtl_dna_yield(samples).set_index('expNr')
+        self.assertEqual(summary.loc[1, 'n_measured'], 2)
+        self.assertEqual(summary.loc[1, 'n_complete_pairs'], 2)
+        self.assertEqual(summary.loc[1, 'n_meets_threshold'], 2)
+        self.assertEqual(summary.loc[1, 'percent_meets_threshold'], 100)
+        self.assertEqual(summary.loc[1, 'mean_ng'], 45)
+        self.assertAlmostEqual(summary.loc[1, 'sd_ng'], np.std([30, 60], ddof=1))
+        self.assertEqual(summary.loc[1, 'n_sequencing_excluded'], 1)
+        self.assertEqual(summary.loc[2, 'n_missing_yield'], 1)
+        self.assertEqual(summary.loc[2, 'percent_meets_threshold'], 0)
+
+    def test_invalid_yield_is_missing_without_zero_imputation(self):
+        self.metadata[YIELD_COLUMN] = [np.inf, -np.inf, 'invalid', np.nan, 99]
+        samples = self.load()
+        self.assertTrue(samples['dna_yield_ng'].isna().all())
+        summary = summarize_qtl_dna_yield(samples)
+        self.assertEqual(len(summary), 2)
+        self.assertTrue(summary['n_measured'].eq(0).all())
+        self.assertTrue(summary['n_missing_yield'].eq(2).all())
+        self.assertTrue(summary[['mean_ng', 'sd_ng', 'percent_meets_threshold']].isna().all().all())
+
+    def test_yield_missing_size_keeps_experiment_measurement(self):
+        self.write_summary('a', [0, 6, 0, 6])
+        summary = summarize_qtl_dna_yield(self.load(), threshold_ng=45).set_index('expNr')
+        self.assertEqual(summary.loc[1, 'n_measured'], 2)
+        self.assertEqual(summary.loc[1, 'n_complete_pairs'], 1)
+        self.assertEqual(summary.loc[1, 'n_meets_threshold'], 1)
+        self.assertEqual(summary.loc[1, 'percent_meets_threshold'], 50)
 
     def test_missing_summary_preserves_concentration(self):
         (self.directory / 'b_siSummary_epi5.0.csv').unlink()

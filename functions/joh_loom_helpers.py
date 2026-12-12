@@ -958,6 +958,70 @@ def _trial_max_velocity_tables(
     return pd.DataFrame(rows), pd.DataFrame(fish_rows, columns=fish_columns)
 
 
+def summarize_loom_escape_percentages(
+    fish_trials: pd.DataFrame,
+    ratio_threshold: float = 2.0,
+    expected_trials: int = 5,
+) -> pd.DataFrame:
+    """Classify trial speed ratios, then summarize complete series per fish.
+
+    A ratio must strictly exceed the threshold to count as an escape. Missing
+    speeds, nonpositive pre-speed and negative post-speed invalidate a trial.
+    Retain incomplete fish for coverage reporting, with missing percentages.
+    """
+    return _summarize_loom_velocity_ratio_percentages(
+        fish_trials, ratio_threshold, expected_trials, response="escape"
+    )
+
+
+def summarize_loom_freeze_percentages(
+    fish_trials: pd.DataFrame,
+    ratio_threshold: float = 0.5,
+    expected_trials: int = 5,
+) -> pd.DataFrame:
+    """Count post/pre speed ratios at or below the threshold per complete fish.
+
+    Use the same five-valid-trial eligibility as the escape summary: positive
+    pre-speed, nonnegative post-speed and finite ratios. Equality is freezing.
+    """
+    return _summarize_loom_velocity_ratio_percentages(
+        fish_trials, ratio_threshold, expected_trials, response="freeze"
+    )
+
+
+def _summarize_loom_velocity_ratio_percentages(
+    fish_trials, ratio_threshold, expected_trials, response
+):
+    """Share ratio validity and fish-level coverage across response definitions."""
+    if not np.isfinite(ratio_threshold) or ratio_threshold < 0:
+        raise ValueError("ratio_threshold must be finite and nonnegative.")
+    if isinstance(expected_trials, bool) or not isinstance(expected_trials, (int, np.integer)) or expected_trials < 1:
+        raise ValueError("expected_trials must be a positive integer.")
+    fish_keys = ["experiment", "animal_id", "genotype"]
+    if fish_trials.duplicated(["experiment", "animal_id", "trial"]).any():
+        raise ValueError("Expected one row per experiment, fish and trial.")
+    pre = fish_trials["fish_mean_pre_loom_linear_velocity_mm_s"]
+    post = fish_trials["fish_max_linear_velocity_mm_s"]
+    valid = np.isfinite(pre) & pre.gt(0) & np.isfinite(post) & post.ge(0)
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        ratio = post / pre.where(valid)
+    valid = valid & np.isfinite(ratio)
+    responded = ratio.gt(ratio_threshold) if response == "escape" else ratio.le(ratio_threshold)
+    count_column = "n_escapes" if response == "escape" else "n_freezes"
+    summary = fish_trials.assign(
+        valid_ratio=valid, responded=valid & responded
+    ).groupby(fish_keys, as_index=False, dropna=False).agg(
+        n_trials=("trial", "size"),
+        n_valid_trials=("valid_ratio", "sum"),
+        n_responses=("responded", "sum"),
+    ).rename(columns={"n_responses": count_column})
+    complete = summary["n_trials"].eq(expected_trials) & summary["n_valid_trials"].eq(expected_trials)
+    summary[f"{response}_percentage"] = (
+        100.0 * summary[count_column] / expected_trials
+    ).where(complete)
+    return summary
+
+
 def collect_or_load_loom_analysis_data(
     experiments: pd.DataFrame,
     processing_dir: str | Path,

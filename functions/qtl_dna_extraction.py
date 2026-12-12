@@ -8,6 +8,7 @@ import pandas as pd
 
 
 CONCENTRATION_COLUMN = 'Nanodrop Conc(ng/ul)'
+YIELD_COLUMN = 'Yield (\u00b5g)'
 
 
 def _integers(values, label):
@@ -37,11 +38,11 @@ def load_qtl_dna_samples(workbook, processing_settings_csv, summary_dir=None):
     The workbook's anNr crosswalk resolves ordered recording rosters to QTLID;
     summary animalIndex/animalID are never treated as global sample identifiers.
     Missing summary files or nonpositive sizes remain missing, without removing
-    concentration measurements. Ambiguous identity or conflicting sizes fail.
+    concentration or yield measurements. Ambiguous identity or conflicting sizes fail.
     """
     samples = pd.read_excel(workbook, sheet_name=0)
     required = {'anNr', 'QTLID', 'LarschID', 'genotype', 'line', 'expNr',
-                'expDate', 'status_sequencing', CONCENTRATION_COLUMN}
+                'expDate', 'status_sequencing', CONCENTRATION_COLUMN, YIELD_COLUMN}
     missing = required - set(samples)
     if missing:
         raise ValueError(f'DNA worksheet is missing columns: {sorted(missing)}')
@@ -59,6 +60,9 @@ def load_qtl_dna_samples(workbook, processing_settings_csv, summary_dir=None):
     samples['expDate'] = pd.to_datetime(samples['expDate'], errors='raise')
     concentration = pd.to_numeric(samples[CONCENTRATION_COLUMN], errors='coerce')
     samples['dna_concentration_ng_ul'] = concentration.where(np.isfinite(concentration))
+    # The workbook stores total yield in micrograms; plots and thresholds use ng.
+    yield_ng = pd.to_numeric(samples[YIELD_COLUMN], errors='coerce') * 1000
+    samples['dna_yield_ng'] = yield_ng.where(np.isfinite(yield_ng))
 
     settings = pd.read_csv(processing_settings_csv)
     summary_dir = Path(summary_dir or Path(processing_settings_csv).parent)
@@ -118,11 +122,31 @@ def load_qtl_dna_samples(workbook, processing_settings_csv, summary_dir=None):
 
 def summarize_qtl_dna(samples, threshold_ng_ul=3.0):
     """Include zero-measurement experiments and use measured fish as denominator."""
+    return _summarize_qtl_dna(
+        samples, 'dna_concentration_ng_ul', threshold_ng_ul, 'ng_ul', 'concentration',
+    )
+
+
+def filter_qtl_dna_yield_experiments(samples):
+    """Exclude recordings whose measured yields are all zero; keep missing-only groups."""
+    groups = ['expNr', 'expDate', 'line', 'experiment', 'setup', 'experiment_label']
+    yields = samples.groupby(groups, dropna=False, sort=False)['dna_yield_ng']
+    measured = yields.transform('count').gt(0)
+    all_zero = yields.transform(lambda values: values.dropna().eq(0).all())
+    return samples.loc[~(measured & all_zero)].copy()
+
+
+def summarize_qtl_dna_yield(samples, threshold_ng=30.0):
+    """Summarize yield independently of concentration, with an inclusive ng cutoff."""
+    return _summarize_qtl_dna(samples, 'dna_yield_ng', threshold_ng, 'ng', 'yield')
+
+
+def _summarize_qtl_dna(samples, value_column, threshold, unit, metric):
     data = samples.assign(
-        measured=samples['dna_concentration_ng_ul'].notna(),
+        measured=samples[value_column].notna(),
         size_available=samples['anSize'].notna(),
-        complete_pair=samples['dna_concentration_ng_ul'].notna() & samples['anSize'].notna(),
-        meets_threshold=samples['dna_concentration_ng_ul'].ge(threshold_ng_ul),
+        complete_pair=samples[value_column].notna() & samples['anSize'].notna(),
+        meets_threshold=samples[value_column].ge(threshold),
         unmatched=samples['recording_match'].eq('left_only'),
         sequencing_included=samples['status_sequencing'].eq('included'),
         sequencing_excluded=samples['status_sequencing'].eq('excluded'),
@@ -134,10 +158,10 @@ def summarize_qtl_dna(samples, threshold_ng_ul=3.0):
         n_unmatched=('unmatched', 'sum'), n_meets_threshold=('meets_threshold', 'sum'),
         n_sequencing_included=('sequencing_included', 'sum'),
         n_sequencing_excluded=('sequencing_excluded', 'sum'),
-        mean_ng_ul=('dna_concentration_ng_ul', 'mean'),
-        sd_ng_ul=('dna_concentration_ng_ul', 'std'),
+        **{f'mean_{unit}': (value_column, 'mean'),
+           f'sd_{unit}': (value_column, 'std')},
     ).reset_index()
-    result['n_missing_concentration'] = result['n_f2'] - result['n_measured']
+    result[f'n_missing_{metric}'] = result['n_f2'] - result['n_measured']
     result['n_missing_size'] = result['n_f2'] - result['n_size_available']
     result['percent_meets_threshold'] = (
         100 * result['n_meets_threshold'] / result['n_measured'].replace(0, np.nan)
